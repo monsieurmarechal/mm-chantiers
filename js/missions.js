@@ -581,15 +581,45 @@ function orderText(m, memberIds, mtools) {
 
 function shareOrder(m, memberIds, mtools) {
   const txt = orderText(m, memberIds, mtools);
-  const emails = memberIds.map((u) => state.profiles.find((p) => p.id === u)?.email).filter(Boolean).join(",");
+  const team = memberIds.map((u) => state.profiles.find((p) => p.id === u)).filter(Boolean);
+  const emails = team.map((p) => p.email).filter(Boolean).join(",");
   const md = modal("Envoyer l'ordre de mission", `
-    <p class="muted small">Les collaborateurs affectés voient déjà cet ordre dans leur application. Vous pouvez aussi le transmettre :</p>
-    <textarea rows="12" readonly class="mono">${esc(txt)}</textarea>
-    <div class="actions">
-      <a class="btn ghost" href="mailto:${esc(emails)}?subject=${encodeURIComponent(`Ordre de mission #${m.id} - ${m.title}`)}&body=${encodeURIComponent(txt)}">E-mail</a>
-      <a class="btn ghost" href="https://wa.me/?text=${encodeURIComponent(txt)}" target="_blank" rel="noopener">WhatsApp</a>
-      <button class="btn" id="cp">Copier</button></div>`);
+    <p class="muted small">Les collaborateurs affectés voient déjà cet ordre dans leur application. L'e-mail part de l'adresse Gmail de l'entreprise.</p>
+    <form class="form" id="of">
+      <h4>Destinataires</h4>
+      ${team.map((p) => `<label class="check"><input type="checkbox" name="u" value="${esc(p.email || "")}" ${p.email ? "checked" : "disabled"}> ${esc(p.full_name)} ${p.email ? `<span class="muted small">${esc(p.email)}</span>` : `<span class="muted small">(pas d'e-mail)</span>`}</label>`).join("") || `<p class="muted small">Aucun collaborateur affecté.</p>`}
+      <label>Autres destinataires (séparés par une virgule)<input name="extra" placeholder="ex. sous-traitant@exemple.be"></label>
+      <label class="check"><input type="checkbox" name="pdf" checked> Joindre l'ordre de mission en PDF</label>
+      <div class="actions"><button class="btn" id="ogo">📧 Envoyer l'ordre de mission</button></div>
+    </form>
+    <details><summary class="small">Autres moyens (texte)</summary>
+      <textarea rows="10" readonly class="mono">${esc(txt)}</textarea>
+      <div class="actions">
+        <a class="btn ghost" href="mailto:${esc(emails)}?subject=${encodeURIComponent(`Ordre de mission #${m.id} - ${m.title}`)}&body=${encodeURIComponent(txt)}">Ma messagerie</a>
+        <a class="btn ghost" href="https://wa.me/?text=${encodeURIComponent(txt)}" target="_blank" rel="noopener">WhatsApp</a>
+        <button type="button" class="btn ghost" id="cp">Copier</button></div></details>`);
   md.el.querySelector("#cp").onclick = () => navigator.clipboard.writeText(txt).then(() => toast("Copié"));
+  const f = md.el.querySelector("#of");
+  f.onsubmit = (e) => {
+    e.preventDefault();
+    const to = [...f.querySelectorAll('input[name="u"]:checked')].map((i) => i.value)
+      .concat(String(f.extra.value || "").split(/[,;\s]+/)).map((x) => x.trim()).filter(Boolean);
+    const bad = to.filter((x) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x));
+    if (!to.length) return toast("Choisissez au moins un destinataire", "err");
+    if (bad.length) return toast(`Adresse invalide : ${bad.join(", ")}`, "err");
+    busy(f.querySelector("#ogo"), async () => {
+      let pdf = null;
+      if (f.pdf.checked) {
+        const files = await q(sb.from("mission_files").select("name").eq("mission_id", m.id));
+        const file = await makePdf(`Ordre de mission n° ${m.id}`, orderPrintHtml(m, memberIds, mtools, files), { subtitle: m.title });
+        const b64 = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1]); r.onerror = rej; r.readAsDataURL(file); });
+        pdf = { filename: file.name, content: b64 };
+      }
+      const r = await callFn("send-report", { order: { mission_id: m.id, to: [...new Set(to)], pdf } });
+      md.close();
+      toast(`Ordre de mission envoyé à ${(r.to || []).join(", ")}`);
+    });
+  };
 }
 
 // =====================================================================
