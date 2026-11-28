@@ -213,6 +213,11 @@ ul.plain { list-style: none; padding: 0; margin: 0; } ul.plain li { padding: 6px
   body.printing { background: #fff; }
   body.printing > *:not(#print-area) { display: none !important; }
   body.printing #print-area { display: block; font: 10.5pt/1.4 var(--font); color: #111; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
+/* Génération PDF : même mise en page, rendue hors écran */
+#print-area.pdf { display: block; width: 186mm; background: #fff; font: 10.5pt/1.4 var(--font); color: #111; }
+#print-area.pdf.landscape { width: 273mm; }
+/* Styles du document (impression et PDF) */
   .pr-head { display: flex; justify-content: space-between; align-items: center; background: var(--anth); color: #fff; padding: 8px 14px; border-bottom: 4px solid var(--green); }
   .pr-brand { display: flex; flex-direction: column; line-height: 1; }
   .pr-brand .b1 { font-style: italic; font-size: 10pt; font-family: "Brush Script MT", "Segoe Script", cursive; }
@@ -250,4 +255,3 @@ ul.plain { list-style: none; padding: 0; margin: 0; } ul.plain li { padding: 6px
   .pr-foot { margin-top: 14px; font-size: 8pt; color: #777; border-top: 1px solid #ddd; padding-top: 4px; }
   #print-area .neg { color: #b00; }
   #print-area .cal-day { min-height: 70px; } #print-area .ev { font-size: 7pt; } #print-area .cal-head { background: var(--anth) !important; }
-}
