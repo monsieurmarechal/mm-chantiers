@@ -150,11 +150,12 @@ export async function renderSettings() {
         <div class="info" id="wsinfo">${s.workshop_lat ? `Position enregistrée : ${s.workshop_lat.toFixed(5)}, ${s.workshop_lng.toFixed(5)}` : "Position non géolocalisée"}</div>
         <label>E-mail de réception des rapports signés *<input type="email" name="report_email" required value="${esc(s.report_email || "")}"></label>
         <h4>Messagerie</h4>
-        <label>Adresse de réponse (vos e-mails)<input type="email" name="reply_to" value="${esc(s.reply_to || "")}" placeholder="monsieur.marechal@proton.me"></label>
-        <p class="muted small">Les réponses des clients aux rapports envoyés par l'application arrivent à cette adresse. Elle figure aussi en signature des e-mails préparés depuis votre messagerie.</p>
-        <label>Adresse d'expédition automatique<input name="mail_from" value="${esc(s.mail_from || "")}" placeholder="Monsieur Maréchal &lt;rapports@monsieurmarechal.be&gt;"></label>
-        <p class="muted small">Adresse d'un domaine vérifié dans Resend. Vide : adresse de test Resend, qui ne peut écrire qu'à l'adresse du compte Resend. Une adresse @proton.me ne peut pas servir d'expéditeur automatique.</p>
-        <button class="btn">Enregistrer</button>
+        <p class="muted small">Les rapports d'intervention et leurs copies aux clients partent de l'adresse <b>Gmail</b> de l'entreprise (secrets GMAIL_USER et GMAIL_APP_PASSWORD dans Supabase, voir le manuel administrateur). Les sauvegardes ne sont pas envoyées par Gmail : elles restent disponibles ci-dessous.</p>
+        <label>Adresse de réponse et de signature<input type="email" name="reply_to" value="${esc(s.reply_to || "")}" placeholder="monsieur.marechal@proton.me"></label>
+        <p class="muted small">Les réponses des clients arrivent à cette adresse. Elle figure aussi en signature des e-mails préparés depuis votre messagerie.</p>
+        <input type="hidden" name="mail_from" value="${esc(s.mail_from || "")}">
+        <div class="row"><button class="btn">Enregistrer</button>
+          <button type="button" class="btn ghost" id="mailtest">✉ Envoyer un e-mail de test</button></div>
       </form>
       <button class="btn ghost" id="recalc">Recalculer les distances de tous les clients</button>
       <p class="muted small">À utiliser après un changement d'adresse de l'atelier (1 client par seconde).</p>
@@ -183,6 +184,10 @@ export async function renderSettings() {
       toast("Paramètres enregistrés");
     });
   };
+  v.querySelector("#mailtest").onclick = (e) => busy(e.target, async () => {
+    const r = await callFn("send-report", { test: true });
+    toast(`E-mail de test envoyé à ${(r.to || []).join(", ")}${r.via === "gmail" ? ` depuis ${r.from}` : " (Resend)"}`);
+  });
   v.querySelector("#recalc").onclick = (e) => busy(e.target, async () => {
     const clients = await q(sb.from("clients").select("id,address"));
     let n = 0;
