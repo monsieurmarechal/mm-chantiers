@@ -150,9 +150,9 @@ export async function renderSettings() {
         <div class="info" id="wsinfo">${s.workshop_lat ? `Position enregistrée : ${s.workshop_lat.toFixed(5)}, ${s.workshop_lng.toFixed(5)}` : "Position non géolocalisée"}</div>
         <label>E-mail de réception des rapports signés *<input type="email" name="report_email" required value="${esc(s.report_email || "")}"></label>
         <h4>Messagerie</h4>
-        <p class="muted small">Les rapports d'intervention et leurs copies aux clients partent de l'adresse <b>Gmail</b> de l'entreprise (secrets GMAIL_USER et GMAIL_APP_PASSWORD dans Supabase, voir le manuel administrateur). Les sauvegardes ne sont pas envoyées par Gmail : elles restent disponibles ci-dessous.</p>
-        <label>Adresse de réponse et de signature<input type="email" name="reply_to" value="${esc(s.reply_to || "")}" placeholder="monsieur.marechal@proton.me"></label>
-        <p class="muted small">Les réponses des clients arrivent à cette adresse. Elle figure aussi en signature des e-mails préparés depuis votre messagerie.</p>
+        <p class="muted small">Tous les e-mails de l'application (rapports, copies aux clients, sauvegardes) partent de l'adresse <b>Gmail</b> de l'entreprise (secrets GMAIL_USER et GMAIL_APP_PASSWORD dans Supabase, voir le manuel administrateur).</p>
+        <label>Adresse de réponse et de signature<input type="email" name="reply_to" value="${esc(s.reply_to || "")}" placeholder="info@monsieurmarechal.be"></label>
+        <p class="muted small">Adresse affichée aux clients : leurs réponses arrivent à cette adresse. Elle figure aussi en signature des e-mails préparés depuis votre messagerie.</p>
         <input type="hidden" name="mail_from" value="${esc(s.mail_from || "")}">
         <div class="row"><button class="btn">Enregistrer</button>
           <button type="button" class="btn ghost" id="mailtest">✉ Envoyer un e-mail de test</button></div>
