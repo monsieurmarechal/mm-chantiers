@@ -235,10 +235,10 @@ export function mailFileModal(file, { subject = "", body = "", to = "" } = {}) {
   const md = modal("Envoyer par e-mail", `
     <p>📎 <b>${esc(file.name)}</b> <span class="muted small">(${Math.max(1, Math.round(file.size / 1024))} Ko)</span></p>
     ${canShare
-      ? `<p class="small">Choisissez <b>Proton Mail</b> (ou votre messagerie) dans la liste : le fichier est joint automatiquement.</p>
+      ? `<p class="small">Choisissez <b>Gmail</b> (ou votre messagerie) dans la liste : le fichier est joint automatiquement.</p>
          <div class="actions"><button class="btn" id="mf-share">📧 Ouvrir dans ma messagerie</button></div>`
       : `<p class="small">Le PDF est téléchargé, puis votre messagerie s'ouvre avec le message prérempli : <b>joignez-y le fichier téléchargé</b>.
-         Sur ordinateur avec Proton Mail, glissez le fichier dans le message.</p>
+         Dans Gmail sur ordinateur, glissez le fichier dans le message.</p>
          <div class="actions"><button class="btn" id="mf-mail">⬇ Télécharger et ouvrir l'e-mail</button></div>`}
     <div class="actions"><button class="btn ghost" id="mf-dl">⬇ Télécharger seulement</button><button class="btn ghost" data-close>Fermer</button></div>`);
   md.el.querySelector("#mf-dl").onclick = () => saveFile(file);
