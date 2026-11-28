@@ -357,6 +357,20 @@ export async function renderDetail(id) {
       if (!locked) pf.onsubmit = (e) => { e.preventDefault(); save(pf.querySelector("#psave")); };
     } else pz.innerHTML = "";
 
+    // Admin / RH : les trois cadres de remarques de toute l'équipe pour la journée
+    if (staff) {
+      const box = (field, title) => {
+        const items = memberIds.concat(entries.map((e) => e.user_id).filter((u) => !memberIds.includes(u)))
+          .map((u) => ({ u, t: entries.find((e) => e.user_id === u)?.[field] })).filter((x) => x.t && x.t.trim());
+        return `<div class="note-box"><h5>${title}</h5>${items.length
+          ? items.map((x) => `<p><b>${esc(nameOf(x.u))} :</b> ${esc(x.t).replace(/\n/g, "<br>")}</p>`).join("")
+          : `<p class="muted small">Aucune</p>`}</div>`;
+      };
+      pz.insertAdjacentHTML("beforeend", `<h4>Remarques de l'équipe · ${fmtDate(workDate)}</h4>
+        <div class="note-boxes">${box("note", "Note")}${box("technical_note", "Remarque technique")}${box("exclusion_note", "Note d'exclusion (travaux non réalisés / hors prestation)")}</div>
+        <p class="muted small">Pour modifier une remarque : bouton <b>Corriger</b> dans les pointages de l'équipe.</p>`);
+    }
+
     // Photos de réalisation de la journée
     const phz = v.querySelector("#photos");
     if (isMember || staff) renderPhotos(phz, +id, workDate, !!signed && !staff);
