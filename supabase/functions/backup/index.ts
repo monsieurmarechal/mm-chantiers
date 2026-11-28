@@ -43,6 +43,45 @@ function toBase64(u8: Uint8Array) {
   return btoa(parts.join(""));
 }
 
+// ---------------------------------------------------------------------
+// Envoi d'e-mail : Gmail (SMTP, mot de passe d'application) si configuré,
+// sinon Resend. Secrets Supabase : GMAIL_USER, GMAIL_APP_PASSWORD
+// (ou RESEND_API_KEY). Pièces jointes : { filename, content (base64) }.
+// ---------------------------------------------------------------------
+type Att = { filename: string; content: string };
+const mimeOf = (f: string) => f.endsWith(".png") ? "image/png" : f.endsWith(".jpg") ? "image/jpeg"
+  : f.endsWith(".zip") ? "application/zip" : f.endsWith(".pdf") ? "application/pdf" : "application/octet-stream";
+async function sendMail(settings: any, m: { to: string[]; subject: string; html: string; attachments?: Att[] }) {
+  const company = settings?.company_name || "Monsieur Maréchal";
+  const gUser = Deno.env.get("GMAIL_USER"), gPass = (Deno.env.get("GMAIL_APP_PASSWORD") ?? "").replace(/\s+/g, "");
+  if (gUser && gPass) {
+    const { SMTPClient } = await import("https://deno.land/x/denomailer@1.6.0/mod.ts");
+    const client = new SMTPClient({ connection: { hostname: "smtp.gmail.com", port: 465, tls: true, auth: { username: gUser, password: gPass } } });
+    try {
+      await client.send({
+        from: `${company} <${gUser}>`, to: m.to, subject: m.subject,
+        ...(settings?.reply_to && settings.reply_to !== gUser ? { replyTo: settings.reply_to } : {}),
+        content: "Ce message contient du HTML : ouvrez-le dans une messagerie compatible.", html: m.html,
+        attachments: (m.attachments ?? []).map((a) => ({ filename: a.filename, content: a.content, encoding: "base64" as const, contentType: mimeOf(a.filename) })),
+      });
+    } finally { await client.close(); }
+    return { via: "gmail", from: gUser };
+  }
+  const key = Deno.env.get("RESEND_API_KEY");
+  if (!key) throw new Error("Envoi d'e-mails non configuré : ajoutez GMAIL_USER et GMAIL_APP_PASSWORD dans les secrets Supabase");
+  const r = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      from: settings?.mail_from || Deno.env.get("MAIL_FROM") || `${company} <onboarding@resend.dev>`,
+      ...(settings?.reply_to ? { reply_to: settings.reply_to } : {}),
+      to: m.to, subject: m.subject, html: m.html, attachments: m.attachments ?? [],
+    }),
+  });
+  if (!r.ok) throw new Error(await r.text());
+  return { via: "resend" };
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
@@ -100,24 +139,19 @@ Deno.serve(async (req) => {
 
     // Envoi par e-mail (si Resend configuré et archive < 30 Mo)
     let emailed = false, mailError: string | undefined;
-    const key = Deno.env.get("RESEND_API_KEY");
-    const { data: settings } = await admin.from("settings").select("report_email, mail_from, reply_to").eq("id", 1).single();
-    if (key && settings?.report_email && zip.length < 30_000_000) {
-      const r = await fetch("https://api.resend.com/emails", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          from: settings?.mail_from || Deno.env.get("MAIL_FROM") || "Monsieur Maréchal <onboarding@resend.dev>",
-          ...(settings?.reply_to ? { reply_to: settings.reply_to } : {}),
+    const { data: settings } = await admin.from("settings").select("*").eq("id", 1).single();
+    const canMail = (Deno.env.get("GMAIL_USER") && Deno.env.get("GMAIL_APP_PASSWORD")) || Deno.env.get("RESEND_API_KEY");
+    if (canMail && settings?.report_email && zip.length < 20_000_000) {
+      try {
+        await sendMail(settings, {
           to: [settings.report_email],
           subject: `Sauvegarde ${source} Monsieur Maréchal - ${date}`,
           html: `<p>Sauvegarde ${source} du ${date} en pièce jointe (${(zip.length / 1024).toFixed(0)} Ko).</p>` +
             `<p>${Object.entries(counts).map(([t, n]) => `${t} : ${n}`).join("<br>")}</p>`,
           attachments: [{ filename: `sauvegarde-mm-${date}.zip`, content: toBase64(zip) }],
-        }),
-      });
-      emailed = r.ok;
-      if (!r.ok) mailError = await r.text();
+        });
+        emailed = true;
+      } catch (e) { mailError = String((e as Error).message ?? e); }
     }
     return json({ ok: true, source, path, size: zip.length, counts, emailed, mailError });
   } catch (e) {
