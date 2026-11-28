@@ -149,6 +149,11 @@ export async function renderSettings() {
         <label>Adresse de l'atelier *<input name="workshop_address" required value="${esc(s.workshop_address || "")}" placeholder="Rue, n°, code postal, commune"></label>
         <div class="info" id="wsinfo">${s.workshop_lat ? `Position enregistrée : ${s.workshop_lat.toFixed(5)}, ${s.workshop_lng.toFixed(5)}` : "Position non géolocalisée"}</div>
         <label>E-mail de réception des rapports signés *<input type="email" name="report_email" required value="${esc(s.report_email || "")}"></label>
+        <h4>Messagerie</h4>
+        <label>Adresse de réponse (vos e-mails)<input type="email" name="reply_to" value="${esc(s.reply_to || "")}" placeholder="monsieur.marechal@proton.me"></label>
+        <p class="muted small">Les réponses des clients aux rapports envoyés par l'application arrivent à cette adresse. Elle figure aussi en signature des e-mails préparés depuis votre messagerie.</p>
+        <label>Adresse d'expédition automatique<input name="mail_from" value="${esc(s.mail_from || "")}" placeholder="Monsieur Maréchal &lt;rapports@monsieurmarechal.be&gt;"></label>
+        <p class="muted small">Adresse d'un domaine vérifié dans Resend. Vide : adresse de test Resend, qui ne peut écrire qu'à l'adresse du compte Resend. Une adresse @proton.me ne peut pas servir d'expéditeur automatique.</p>
         <button class="btn">Enregistrer</button>
       </form>
       <button class="btn ghost" id="recalc">Recalculer les distances de tous les clients</button>
