@@ -141,7 +141,10 @@ export function businessDays(d1, d2) {
 
 // ---------- Impression ----------
 // Affiche un document mis en page (en-tête Monsieur Maréchal) et lance l'impression / PDF.
-export function printDoc(title, html, { landscape = false, subtitle = "" } = {}) {
+// ---------------------------------------------------------------------
+// Documents imprimables : impression, PDF, envoi par la messagerie
+// ---------------------------------------------------------------------
+function buildDocEl(title, html, { landscape = false, subtitle = "" } = {}) {
   document.getElementById("print-area")?.remove();
   const s = state.settings || {};
   const el = document.createElement("div");
@@ -155,18 +158,121 @@ export function printDoc(title, html, { landscape = false, subtitle = "" } = {})
     <h1 class="pr-title">${esc(title)}</h1>
     ${subtitle ? `<p class="pr-sub">${esc(subtitle)}</p>` : ""}
     <div class="pr-body">${html}</div>
-    <footer class="pr-foot">Imprimé le ${new Date().toLocaleString("fr-BE", { dateStyle: "short", timeStyle: "short" })} par ${esc(state.profile?.full_name || "")}</footer>`;
+    <footer class="pr-foot">Édité le ${new Date().toLocaleString("fr-BE", { dateStyle: "short", timeStyle: "short" })} par ${esc(state.profile?.full_name || "")}</footer>`;
   document.body.appendChild(el);
+  return el;
+}
+
+// Attend le chargement des images (photos, signatures), 15 s maximum
+function imagesReady(el) {
+  const imgs = [...el.querySelectorAll("img")].filter((i) => !i.complete);
+  const loaded = Promise.all(imgs.map((i) => new Promise((r) => { i.onload = i.onerror = r; })));
+  return Promise.race([loaded, new Promise((r) => setTimeout(r, 15000))]);
+}
+
+function printNow(title, html, opts = {}) {
+  const el = buildDocEl(title, html, opts);
   document.body.classList.add("printing");
   let style = document.getElementById("print-page-style");
   if (!style) { style = document.createElement("style"); style.id = "print-page-style"; document.head.appendChild(style); }
-  style.textContent = `@page { size: A4 ${landscape ? "landscape" : "portrait"}; margin: 12mm; }`;
+  style.textContent = `@page { size: A4 ${opts.landscape ? "landscape" : "portrait"}; margin: 12mm; }`;
   const done = () => { document.body.classList.remove("printing"); el.remove(); window.removeEventListener("afterprint", done); };
   window.addEventListener("afterprint", done);
-  // Attend le chargement des images (photos, signatures), 15 s maximum
-  const imgs = [...el.querySelectorAll("img")].filter((i) => !i.complete);
-  const loaded = Promise.all(imgs.map((i) => new Promise((r) => { i.onload = i.onerror = r; })));
-  Promise.race([loaded, new Promise((r) => setTimeout(r, 15000))]).then(() => setTimeout(() => window.print(), 200));
+  imagesReady(el).then(() => setTimeout(() => window.print(), 200));
+}
+
+const slug = (t) => t.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-|-$/g, "").toLowerCase();
+
+// Bibliothèque html2pdf (html2canvas + jsPDF), chargée à la première utilisation
+export const HTML2PDF_URL = "https://cdn.jsdelivr.net/npm/html2pdf.js@0.10.2/dist/html2pdf.bundle.min.js";
+let h2pPromise;
+function loadHtml2pdf() {
+  if (window.html2pdf) return Promise.resolve(window.html2pdf);
+  h2pPromise ||= new Promise((res, rej) => {
+    const sc = document.createElement("script");
+    sc.src = HTML2PDF_URL; sc.async = true;
+    sc.onload = () => (window.html2pdf ? res(window.html2pdf) : rej(new Error("Module PDF indisponible")));
+    sc.onerror = () => { h2pPromise = null; rej(new Error("Module PDF indisponible : vérifiez la connexion")); };
+    document.head.appendChild(sc);
+  });
+  return h2pPromise;
+}
+
+// Génère le PDF A4 du document
+export async function makePdf(title, html, opts = {}) {
+  const html2pdf = await loadHtml2pdf();
+  const el = buildDocEl(title, html, opts);
+  try {
+    await imagesReady(el);        // images chargées tant que le document est dans la page (masqué)
+    el.remove();                  // html2pdf rend une copie dans son propre conteneur
+    el.classList.add("pdf");
+    const blob = await html2pdf().set({
+      margin: 12,
+      image: { type: "jpeg", quality: 0.9 },
+      html2canvas: { scale: 2, useCORS: true, backgroundColor: "#ffffff" },
+      jsPDF: { unit: "mm", format: "a4", orientation: opts.landscape ? "landscape" : "portrait" },
+      pagebreak: { mode: ["css", "legacy"], avoid: ["tr", "figure", ".pr-sign", ".kpi"] },
+    }).from(el).outputPdf("blob");
+    const name = `${slug(title)}-${new Date().toISOString().slice(0, 10)}.pdf`;
+    return new File([blob], name, { type: "application/pdf" });
+  } finally { el.remove(); }
+}
+
+export function saveFile(file) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(file); a.download = file.name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+
+// Ouvre la messagerie de l'appareil avec le fichier joint (Proton Mail, Gmail, Outlook…).
+// Téléphone : partage natif avec pièce jointe. Ordinateur : téléchargement + message prérempli.
+export function mailFileModal(file, { subject = "", body = "", to = "" } = {}) {
+  const canShare = !!navigator.canShare?.({ files: [file] });
+  const s = state.settings || {};
+  const sig = `\n\n${s.company_name || "Monsieur Maréchal"}${s.reply_to ? `\n${s.reply_to}` : ""}`;
+  const mailto = `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body + sig)}`;
+  const md = modal("Envoyer par e-mail", `
+    <p>📎 <b>${esc(file.name)}</b> <span class="muted small">(${Math.max(1, Math.round(file.size / 1024))} Ko)</span></p>
+    ${canShare
+      ? `<p class="small">Choisissez <b>Proton Mail</b> (ou votre messagerie) dans la liste : le fichier est joint automatiquement.</p>
+         <div class="actions"><button class="btn" id="mf-share">📧 Ouvrir dans ma messagerie</button></div>`
+      : `<p class="small">Le PDF est téléchargé, puis votre messagerie s'ouvre avec le message prérempli : <b>joignez-y le fichier téléchargé</b>.
+         Sur ordinateur avec Proton Mail, glissez le fichier dans le message.</p>
+         <div class="actions"><button class="btn" id="mf-mail">⬇ Télécharger et ouvrir l'e-mail</button></div>`}
+    <div class="actions"><button class="btn ghost" id="mf-dl">⬇ Télécharger seulement</button><button class="btn ghost" data-close>Fermer</button></div>`);
+  md.el.querySelector("#mf-dl").onclick = () => saveFile(file);
+  const sh = md.el.querySelector("#mf-share");
+  if (sh) sh.onclick = () => navigator.share({ files: [file], title: subject, text: body + sig })
+    .then(() => md.close()).catch((e) => { if (e.name !== "AbortError") toast("Partage impossible : " + e.message, "err"); });
+  const ml = md.el.querySelector("#mf-mail");
+  if (ml) ml.onclick = () => { saveFile(file); setTimeout(() => { location.href = mailto; }, 400); };
+  return md;
+}
+
+// Tous les boutons « Imprimer » de l'application passent par ici :
+// choix entre impression, envoi par e-mail en PDF et téléchargement du PDF.
+// opts.mail = { to, subject, body } préremplit le message.
+export function printDoc(title, html, opts = {}) {
+  const md = modal("Imprimer ou envoyer", `
+    <p><b>${esc(title)}</b>${opts.subtitle ? `<br><span class="muted small">${esc(opts.subtitle)}</span>` : ""}</p>
+    <div class="actions" style="flex-wrap:wrap">
+      <button class="btn" id="pd-print">🖨 Imprimer</button>
+      <button class="btn" id="pd-mail">📧 Envoyer par e-mail (PDF)</button>
+      <button class="btn ghost" id="pd-pdf">⬇ Télécharger le PDF</button>
+    </div>`);
+  md.el.querySelector("#pd-print").onclick = () => { md.close(); printNow(title, html, opts); };
+  md.el.querySelector("#pd-pdf").onclick = (e) => busy(e.target, async () => { saveFile(await makePdf(title, html, opts)); md.close(); });
+  md.el.querySelector("#pd-mail").onclick = (e) => busy(e.target, async () => {
+    const file = await makePdf(title, html, opts);
+    md.close();
+    const m = opts.mail || {};
+    mailFileModal(file, {
+      to: m.to || "",
+      subject: m.subject || `${title}${opts.subtitle ? " - " + opts.subtitle : ""}`,
+      body: m.body || `Bonjour,\n\nVeuillez trouver ci-joint : ${title}${opts.subtitle ? " (" + opts.subtitle + ")" : ""}.\n\nCordialement,`,
+    });
+  });
 }
 
 export function downloadCsv(filename, rows) {
