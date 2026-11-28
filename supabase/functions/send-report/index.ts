@@ -83,6 +83,48 @@ Deno.serve(async (req) => {
 
     const body = await req.json();
 
+    // Ordre de mission (admin / RH) : envoi aux collaborateurs et destinataires choisis
+    if (body.order) {
+      const { data: who } = await admin.from("profiles").select("role, full_name, active").eq("id", caller.user.id).single();
+      if (!who || who.active === false || !["admin", "rh"].includes(who.role)) return json({ error: "Accès refusé" }, 403);
+      const o = body.order;
+      const to = [...new Set((Array.isArray(o.to) ? o.to : []).map((x: string) => String(x).trim()).filter((x: string) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x)))].slice(0, 20);
+      if (!to.length) return json({ error: "Aucun destinataire valide" }, 400);
+      const { data: m } = await admin.from("missions").select("*, clients(name, phone, contact)").eq("id", Number(o.mission_id)).single();
+      if (!m) return json({ error: "Chantier introuvable" }, 404);
+      const { data: st } = await admin.from("settings").select("*").eq("id", 1).single();
+      const [{ data: mem }, { data: mt }, { data: mf }] = await Promise.all([
+        admin.from("mission_members").select("user_id, profiles(full_name)").eq("mission_id", m.id),
+        admin.from("mission_tools").select("qty, tools(name, location)").eq("mission_id", m.id),
+        admin.from("mission_files").select("name").eq("mission_id", m.id),
+      ]);
+      const d = (x: string | null) => x ? new Date(x + "T12:00:00").toLocaleDateString("fr-BE") : "";
+      const nl = (x: string | null) => esc(x ?? "").replace(/\n/g, "<br>");
+      const team = (mem ?? []).map((x: any) => esc(x.profiles?.full_name ?? "") + (x.user_id === m.team_leader_id ? " <b>(chef d'équipe)</b>" : "")).join("<br>");
+      const maps = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(m.address ?? "")}`;
+      const html = `<div style="font-family:Arial,sans-serif;color:#222">
+        <div style="background:#3D3836;color:#fff;padding:14px 18px"><b style="color:#95C11F;font-size:18px">MONSIEUR MARÉCHAL</b>
+        <div>Ordre de mission n° ${m.id}</div></div>
+        <h2 style="margin:14px 0 6px">${esc(m.title)}</h2>
+        <table cellpadding="5" style="border-collapse:collapse;font-size:14px">
+        <tr><td><b>Client</b></td><td>${esc(m.clients?.name ?? "-")}${m.clients?.phone ? " · " + esc(m.clients.phone) : ""}</td></tr>
+        <tr><td><b>Adresse</b></td><td>${esc(m.address ?? "")} · <a href="${maps}">itinéraire</a></td></tr>
+        <tr><td><b>Date</b></td><td>${d(m.scheduled_date)}${m.end_date && m.end_date !== m.scheduled_date ? " au " + d(m.end_date) : ""}${m.start_time ? " · présence " + String(m.start_time).slice(0, 5) : ""}</td></tr>
+        <tr><td><b>Distance atelier</b></td><td>${m.distance_km != null ? `${m.distance_km} km · ~${m.duration_min ?? "?"} min` : "-"}</td></tr>
+        <tr><td style="vertical-align:top"><b>Équipe</b></td><td>${team || "-"}</td></tr></table>
+        <h3 style="margin:14px 0 4px">Travaux</h3><p>${nl(m.description) || "-"}</p>
+        ${m.materials ? `<h3 style="margin:14px 0 4px">Matériel</h3><p>${nl(m.materials)}</p>` : ""}
+        ${(mt ?? []).length ? `<h3 style="margin:14px 0 4px">Outillage</h3><p>${(mt ?? []).map((t: any) => `${t.qty} × ${esc(t.tools?.name ?? "")}${t.tools?.location ? " (" + esc(t.tools.location) + ")" : ""}`).join("<br>")}</p>` : ""}
+        ${(mf ?? []).length ? `<p><b>Documents joints dans l'application :</b> ${(mf ?? []).map((x: any) => esc(x.name)).join(", ")}</p>` : ""}
+        <p style="color:#666;font-size:12px">Envoyé par ${esc(who.full_name ?? "")} depuis l'application Monsieur Maréchal.</p></div>`;
+      const attachments = o.pdf?.content && String(o.pdf.content).length < 7_000_000
+        ? [{ filename: String(o.pdf.filename || `ordre-de-mission-${m.id}.pdf`).replace(/[^\w.\-]/g, "_"), content: String(o.pdf.content) }] : [];
+      try {
+        const sent = await sendMail(st, { to, subject: `Ordre de mission n° ${m.id} - ${m.title}${m.scheduled_date ? " - " + d(m.scheduled_date) : ""}`, html, attachments });
+        return json({ ok: true, to, ...sent });
+      } catch (e) { return json({ error: String((e as Error).message ?? e) }, 502); }
+    }
+
     // E-mail de test (Paramètres), réservé à l'administrateur
     if (body.test) {
       const { data: who } = await admin.from("profiles").select("role").eq("id", caller.user.id).single();
