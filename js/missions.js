@@ -1,6 +1,6 @@
 import {
   sb, state, q, esc, view, toast, modal, confirmBox, busy, formData, isStaff, isAdmin, callFn,
-  STATUS, todayStr, fmtDate, fmtTime, fmtDateTime, fmtH, hoursBetween, toIso, toHHMM, nowHHMM, nameOf, loadProfiles, printDoc,
+  STATUS, todayStr, fmtDate, fmtTime, fmtDateTime, fmtH, hoursBetween, toIso, toHHMM, nowHHMM, nameOf, loadProfiles, printDoc, makePdf, mailFileModal,
 } from "./core.js";
 import { locateFromWorkshop, startTracking, stopTracking, sendPositionOnce } from "./geo.js";
 
@@ -381,7 +381,7 @@ export async function renderDetail(id) {
     // Rapport d'intervention : envoi (équipe, admin, RH) et impression (admin, RH)
     const rz = v.querySelector("#report");
     rz.innerHTML = `${isMember || staff ? `<button class="btn ghost" id="sendrep">📧 Envoyer le rapport d'intervention</button>` : ""}
-      ${staff ? `<button class="btn ghost" id="printrep">🖨 Imprimer le rapport de chantier</button>` : ""}`;
+      ${staff ? `<button class="btn ghost" id="printrep">🖨 Rapport de chantier (imprimer / PDF)</button>` : ""}`;
     const sr = rz.querySelector("#sendrep");
     if (sr) sr.onclick = () => sendReportModal(m, memberIds, workDate, signed, entries, () => renderDetail(id));
     const pr = rz.querySelector("#printrep");
@@ -604,12 +604,27 @@ function sendReportModal(m, memberIds, workDate, signed, entries, onDone) {
       ? `<div class="info ok">Journée signée par ${esc(signed.client_name)} le ${fmtDateTime(signed.signed_at)}.</div>`
       : `<div class="info warn">Journée pas encore signée par le client : le rapport part avec la mention « non signé ».</div>`}
     ${entries.some((e) => !e.site_end) ? `<div class="info warn">Certains collaborateurs n'ont pas encore pointé la fin de chantier.</div>` : ""}
+    <h4>Depuis ma messagerie</h4>
+    <p class="small muted">Le rapport en PDF (pointages, remarques, photos${signed ? ", signature" : ""}) s'ouvre dans votre application d'e-mail (Proton Mail, Gmail…), destinataire du client prérempli.</p>
+    <div class="actions"><button type="button" class="btn" id="srpdf">📎 Rapport PDF dans ma messagerie</button></div>
+    <h4>Envoi automatique par l'application</h4>
     <form class="form" id="srf">
-      <p class="small muted">Le rapport (pointages, remarques, photos${signed ? ", signature" : ""}) est envoyé à l'adresse des rapports définie par l'administrateur.</p>
+      <p class="small muted">Le rapport est envoyé à l'adresse des rapports définie par l'administrateur.</p>
       ${clientMail ? `<label class="check"><input type="checkbox" name="cc"> Envoyer aussi une copie au client (${esc(clientMail)})</label>` : ""}
       <div id="srerr"></div>
       <div class="actions"><button type="button" class="btn ghost" data-close>Annuler</button><button class="btn" id="srgo">Envoyer</button></div>
     </form>`);
+  md.el.querySelector("#srpdf").onclick = (e) => busy(e.target, async () => {
+    const html = await siteReportHtml(m, memberIds, workDate, true);
+    const title = `Rapport d'intervention n° ${m.id}`;
+    const file = await makePdf(title, html, { subtitle: `${m.title} · ${fmtDate(workDate)}` });
+    md.close();
+    mailFileModal(file, {
+      to: clientMail,
+      subject: `${title} - ${m.title} - ${fmtDate(workDate)}`,
+      body: `Bonjour,\n\nVeuillez trouver ci-joint le rapport d'intervention du ${fmtDate(workDate)} pour le chantier « ${m.title} » (${m.address}).${signed ? "" : "\nLa journée n'est pas encore signée."}\n\nCordialement,`,
+    });
+  });
   const f = md.el.querySelector("#srf");
   f.onsubmit = (e) => {
     e.preventDefault();
@@ -648,7 +663,7 @@ function printReportModal(m, memberIds, workDate) {
       <label class="check"><input type="radio" name="scope" value="day" checked> Journée du ${fmtDate(workDate)}</label>
       <label class="check"><input type="radio" name="scope" value="all"> Chantier complet (toutes les journées pointées)</label>
       <label class="check"><input type="checkbox" name="photos" checked> Inclure les photos de réalisation</label>
-      <div class="actions"><button type="button" class="btn ghost" data-close>Annuler</button><button class="btn" id="prgo">🖨 Imprimer</button></div>
+      <div class="actions"><button type="button" class="btn ghost" data-close>Annuler</button><button class="btn" id="prgo">Continuer</button></div>
     </form>`);
   const f = md.el.querySelector("#prf");
   f.onsubmit = (e) => {
@@ -656,8 +671,10 @@ function printReportModal(m, memberIds, workDate) {
     busy(f.querySelector("#prgo"), async () => {
       const html = await siteReportHtml(m, memberIds, f.scope.value === "day" ? workDate : null, f.photos.checked);
       md.close();
-      printDoc(`Rapport de chantier n° ${m.id}`, html,
-        { subtitle: `${m.title}${f.scope.value === "day" ? ` · ${fmtDate(workDate)}` : ""}` });
+      printDoc(`Rapport de chantier n° ${m.id}`, html, {
+        subtitle: `${m.title}${f.scope.value === "day" ? ` · ${fmtDate(workDate)}` : ""}`,
+        mail: { to: m.clients?.email || "", subject: `Rapport de chantier n° ${m.id} - ${m.title}` },
+      });
     });
   };
 }
