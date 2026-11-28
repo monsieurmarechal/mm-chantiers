@@ -663,3 +663,8 @@ select cron.schedule('mm-sauvegarde-hebdo', '0 2 * * 1', $job$
     body := '{"source":"cron"}'::jsonb,
     timeout_milliseconds := 120000)
 $job$);
+
+-- Migration 007 : messagerie (adresse d'expédition et adresse de réponse)
+alter table public.settings add column if not exists mail_from text;
+alter table public.settings add column if not exists reply_to text;
+update public.settings set reply_to = 'monsieur.marechal@proton.me' where id = 1 and reply_to is null;
