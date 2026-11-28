@@ -127,7 +127,8 @@ Deno.serve(async (req) => {
       method: "POST",
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
       body: JSON.stringify({
-        from: Deno.env.get("MAIL_FROM") ?? "Monsieur Maréchal <onboarding@resend.dev>",
+        from: settings?.mail_from || Deno.env.get("MAIL_FROM") || "Monsieur Maréchal <onboarding@resend.dev>",
+          ...(settings?.reply_to ? { reply_to: settings.reply_to } : {}),
         to: recipients, subject: `Rapport d'intervention #${m.id} ${m.title} - ${workDate}${rep ? "" : " (non signé)"}`,
         html: html + photoNote, attachments,
       }),
