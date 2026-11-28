@@ -518,6 +518,9 @@ function shiftRef(ref, mode, dir) {
   return todayStr(d);
 }
 
+const PAUSE_REPAS_H = 0.5; // pause repas retirée d'office du total journalier
+const fmtKm = (k) => `${(Math.round(k * 10) / 10).toLocaleString("fr-BE")} km`;
+
 export async function renderRecap() {
   if (!isStaff()) return (location.hash = "#/missions");
   const v = view();
@@ -548,42 +551,52 @@ export async function renderRecap() {
     v.querySelector("#plabel").textContent = range.label.charAt(0).toUpperCase() + range.label.slice(1);
     v.querySelectorAll("#mode button").forEach((b) => b.classList.toggle("on", b.dataset.m === mode));
     v.querySelector("#ref").value = ref;
-    let qy = sb.from("time_entries").select("*, missions(id, title, clients(name))")
+    let qy = sb.from("time_entries").select("*, missions(id, title, distance_km, clients(name))")
       .gte("work_date", range.from).lte("work_date", range.to).order("work_date").order("site_arrival");
     if (who) qy = qy.eq("user_id", who);
     const data = await q(qy);
     rows = data.map((e) => ({
       e, date: e.work_date, user: e.user_id,
+      km: Number(e.missions?.distance_km) || 0,          // trajet aller atelier → chantier
       travel: hoursBetween(e.workshop_arrival, e.site_arrival),
       site: hoursBetween(e.site_arrival, e.site_end),
-      total: hoursBetween(e.workshop_arrival, e.site_end),
-    })).sort((a, b) => a.date.localeCompare(b.date) || nameOf(a.user).localeCompare(nameOf(b.user)));
+      gross: hoursBetween(e.workshop_arrival, e.site_end),
+      pause: 0, total: 0,
+    })).sort((a, b) => a.date.localeCompare(b.date) || nameOf(a.user).localeCompare(nameOf(b.user))
+      || String(a.e.workshop_arrival || "").localeCompare(String(b.e.workshop_arrival || "")));
+    // Pause repas : 30 minutes retirées d'office, une fois par collaborateur et par jour
+    const paused = new Set();
+    for (const r of rows) {
+      const k = r.user + "|" + r.date;
+      if (r.e.site_end && r.gross > 0 && !paused.has(k)) { r.pause = Math.min(PAUSE_REPAS_H, r.gross); paused.add(k); }
+      r.total = Math.max(0, r.gross - r.pause);
+    }
 
     // Totaux par collaborateur sur la période
     const per = new Map();
     for (const r of rows) {
-      const t = per.get(r.user) || { site: 0, total: 0, days: new Set() };
-      t.site += r.site; t.total += r.total; t.days.add(r.date); per.set(r.user, t);
+      const t = per.get(r.user) || { site: 0, total: 0, km: 0, days: new Set() };
+      t.site += r.site; t.total += r.total; t.km += r.km; t.days.add(r.date); per.set(r.user, t);
     }
     const sum = (k) => rows.reduce((s, r) => s + r[k], 0);
 
     v.querySelector("#out").innerHTML = rows.length ? `
       <div class="kpis">${[...per.entries()].sort((a, b) => nameOf(a[0]).localeCompare(nameOf(b[0]))).map(([u, t]) => `<div class="kpi"><span>${esc(nameOf(u))}</span><b>${fmtH(t.total)}</b>
-        <small>${t.days.size} j · chantier ${fmtH(t.site)}</small></div>`).join("")}</div>
+        <small>${t.days.size} j · chantier ${fmtH(t.site)} · ${fmtKm(t.km)}</small></div>`).join("")}</div>
       <div class="table-wrap"><table class="table"><thead><tr><th>Date</th><th>Collaborateur</th><th>Chantier</th><th>Arrivée atelier</th><th>Arrivée chantier</th><th>Fin</th>
-        <th>Trajet</th><th>Sur chantier</th><th>Total</th><th>Remarques</th><th class="no-print"></th></tr></thead><tbody>
+        <th>Km aller</th><th>Trajet</th><th>Sur chantier</th><th>Pause</th><th>Total</th><th>Remarques</th><th class="no-print"></th></tr></thead><tbody>
       ${rows.map((r, i) => `<tr class="${i && rows[i - 1].date !== r.date ? "day-sep" : ""}">
         <td>${new Date(r.date + "T12:00:00").toLocaleDateString("fr-BE", { weekday: "short", day: "2-digit", month: "2-digit" })}</td>
         <td>${esc(nameOf(r.user))}</td>
         <td><a href="#/mission/${r.e.mission_id}">${esc(r.e.missions?.title || "#" + r.e.mission_id)}</a><br><small class="muted">${esc(r.e.missions?.clients?.name || "")}</small></td>
         <td>${fmtTime(r.e.workshop_arrival)}</td><td>${fmtTime(r.e.site_arrival)}</td>
         <td>${r.e.site_end ? fmtTime(r.e.site_end) : `<span class="badge st-annulee">En cours / incomplet</span>`}</td>
-        <td>${fmtH(r.travel)}</td><td>${fmtH(r.site)}</td><td><b>${fmtH(r.total)}</b></td>
+        <td>${r.km ? fmtKm(r.km) : "-"}</td><td>${fmtH(r.travel)}</td><td>${fmtH(r.site)}</td><td>${r.pause ? "−" + fmtH(r.pause) : "-"}</td><td><b>${fmtH(r.total)}</b></td>
         <td class="small">${[r.e.note, r.e.technical_note && "Tech. : " + r.e.technical_note, r.e.exclusion_note && "Excl. : " + r.e.exclusion_note].filter(Boolean).map(esc).join("<br>")}
           ${r.e.edited_by ? `<br><span class="badge" title="${esc(r.e.edit_reason || "")}">corrigé par ${esc(nameOf(r.e.edited_by))}</span>` : ""}</td>
         <td class="right no-print"><button class="btn small ghost" data-fix="${r.e.id}">Corriger</button></td></tr>`).join("")}
-      </tbody><tfoot><tr><th colspan="6">Total période (${rows.length} prestation${rows.length > 1 ? "s" : ""})</th><th>${fmtH(sum("travel"))}</th><th>${fmtH(sum("site"))}</th><th>${fmtH(sum("total"))}</th><th></th><th class="no-print"></th></tr></tfoot></table></div>
-      <p class="muted small">Total = arrivée atelier → fin de chantier. Trajet = atelier → arrivée chantier.</p>`
+      </tbody><tfoot><tr><th colspan="6">Total période (${rows.length} prestation${rows.length > 1 ? "s" : ""})</th><th>${fmtKm(sum("km"))}</th><th>${fmtH(sum("travel"))}</th><th>${fmtH(sum("site"))}</th><th>${sum("pause") ? "−" + fmtH(sum("pause")) : "-"}</th><th>${fmtH(sum("total"))}</th><th></th><th class="no-print"></th></tr></tfoot></table></div>
+      <p class="muted small">Total = arrivée atelier → fin de chantier, moins 30 min de pause repas retirées d'office (une fois par collaborateur et par jour, journées terminées). Trajet = atelier → arrivée chantier. Km aller = distance atelier → chantier, trajet aller uniquement.</p>`
       : `<p class="muted">Aucune prestation sur cette période.</p>`;
     v.querySelectorAll("[data-fix]").forEach((b) => (b.onclick = () =>
       editEntryModal({ entry: rows.find((r) => String(r.e.id) === b.dataset.fix).e, onDone: reload })));
@@ -598,9 +611,9 @@ export async function renderRecap() {
   v.querySelector("#who").onchange = (e) => { who = e.target.value; reload(); };
 
   v.querySelector("#csv").onclick = () => downloadCsv(`prestations_${range.from}_${range.to}.csv`, [
-    ["Date", "Collaborateur", "Chantier", "Client", "Arrivée atelier", "Arrivée chantier", "Fin chantier", "Trajet (h)", "Sur chantier (h)", "Total (h)", "Note", "Remarque technique", "Exclusion"],
+    ["Date", "Collaborateur", "Chantier", "Client", "Arrivée atelier", "Arrivée chantier", "Fin chantier", "Km aller", "Trajet (h)", "Sur chantier (h)", "Pause repas (h)", "Total (h)", "Note", "Remarque technique", "Exclusion"],
     ...rows.map((r) => [fmtDate(r.date), nameOf(r.user), r.e.missions?.title, r.e.missions?.clients?.name, fmtTime(r.e.workshop_arrival), fmtTime(r.e.site_arrival),
-      fmtTime(r.e.site_end), r.travel.toFixed(2), r.site.toFixed(2), r.total.toFixed(2), r.e.note, r.e.technical_note, r.e.exclusion_note]),
+      fmtTime(r.e.site_end), r.km.toFixed(1), r.travel.toFixed(2), r.site.toFixed(2), r.pause.toFixed(2), r.total.toFixed(2), r.e.note, r.e.technical_note, r.e.exclusion_note]),
   ]);
   v.querySelector("#prt").onclick = () => printDoc("Récapitulatif des prestations", v.querySelector("#out").innerHTML, {
     landscape: true, subtitle: `${v.querySelector("#plabel").textContent}${who ? " · " + nameOf(who) : ""}`,
