@@ -33,6 +33,45 @@ function toBase64(buf: ArrayBuffer) {
   return btoa(parts.join(""));
 }
 
+// ---------------------------------------------------------------------
+// Envoi d'e-mail : Gmail (SMTP, mot de passe d'application) si configuré,
+// sinon Resend. Secrets Supabase : GMAIL_USER, GMAIL_APP_PASSWORD
+// (ou RESEND_API_KEY). Pièces jointes : { filename, content (base64) }.
+// ---------------------------------------------------------------------
+type Att = { filename: string; content: string };
+const mimeOf = (f: string) => f.endsWith(".png") ? "image/png" : f.endsWith(".jpg") ? "image/jpeg"
+  : f.endsWith(".zip") ? "application/zip" : f.endsWith(".pdf") ? "application/pdf" : "application/octet-stream";
+async function sendMail(settings: any, m: { to: string[]; subject: string; html: string; attachments?: Att[] }) {
+  const company = settings?.company_name || "Monsieur Maréchal";
+  const gUser = Deno.env.get("GMAIL_USER"), gPass = (Deno.env.get("GMAIL_APP_PASSWORD") ?? "").replace(/\s+/g, "");
+  if (gUser && gPass) {
+    const { SMTPClient } = await import("https://deno.land/x/denomailer@1.6.0/mod.ts");
+    const client = new SMTPClient({ connection: { hostname: "smtp.gmail.com", port: 465, tls: true, auth: { username: gUser, password: gPass } } });
+    try {
+      await client.send({
+        from: `${company} <${gUser}>`, to: m.to, subject: m.subject,
+        ...(settings?.reply_to && settings.reply_to !== gUser ? { replyTo: settings.reply_to } : {}),
+        content: "Ce message contient du HTML : ouvrez-le dans une messagerie compatible.", html: m.html,
+        attachments: (m.attachments ?? []).map((a) => ({ filename: a.filename, content: a.content, encoding: "base64" as const, contentType: mimeOf(a.filename) })),
+      });
+    } finally { await client.close(); }
+    return { via: "gmail", from: gUser };
+  }
+  const key = Deno.env.get("RESEND_API_KEY");
+  if (!key) throw new Error("Envoi d'e-mails non configuré : ajoutez GMAIL_USER et GMAIL_APP_PASSWORD dans les secrets Supabase");
+  const r = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      from: settings?.mail_from || Deno.env.get("MAIL_FROM") || `${company} <onboarding@resend.dev>`,
+      ...(settings?.reply_to ? { reply_to: settings.reply_to } : {}),
+      to: m.to, subject: m.subject, html: m.html, attachments: m.attachments ?? [],
+    }),
+  });
+  if (!r.ok) throw new Error(await r.text());
+  return { via: "resend" };
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
@@ -43,6 +82,19 @@ Deno.serve(async (req) => {
     if (!caller?.user) return json({ error: "Non authentifié" }, 401);
 
     const body = await req.json();
+
+    // E-mail de test (Paramètres), réservé à l'administrateur
+    if (body.test) {
+      const { data: who } = await admin.from("profiles").select("role").eq("id", caller.user.id).single();
+      if (who?.role !== "admin") return json({ error: "Accès refusé" }, 403);
+      const { data: st } = await admin.from("settings").select("*").eq("id", 1).single();
+      if (!st?.report_email) return json({ error: "Adresse e-mail de rapport non définie" }, 400);
+      try {
+        const sent = await sendMail(st, { to: [st.report_email], subject: "Test d'envoi : application Monsieur Maréchal",
+          html: `<p>Ce message confirme que l'application peut envoyer des e-mails.</p><p>Envoyé le ${new Date().toLocaleString("fr-BE", { timeZone: "Europe/Brussels" })}.</p>` });
+        return json({ ok: true, to: [st.report_email], ...sent });
+      } catch (e) { return json({ error: String((e as Error).message ?? e) }, 502); }
+    }
     let rep: any = null;
     if (body.report_id) {
       const { data } = await admin.from("day_reports").select("*").eq("id", body.report_id).single();
@@ -121,21 +173,15 @@ Deno.serve(async (req) => {
       ? `<p><b>Photos de réalisation :</b> ${n} jointe(s)${(photos?.length ?? 0) > n ? ` sur ${photos!.length} (les autres sont consultables dans l'application)` : ""}.</p>`
       : "";
 
-    const key = Deno.env.get("RESEND_API_KEY");
-    if (!key) return json({ error: "RESEND_API_KEY non configurée" }, 500);
-    const r = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        from: settings?.mail_from || Deno.env.get("MAIL_FROM") || "Monsieur Maréchal <onboarding@resend.dev>",
-          ...(settings?.reply_to ? { reply_to: settings.reply_to } : {}),
+    let sent;
+    try {
+      sent = await sendMail(settings, {
         to: recipients, subject: `Rapport d'intervention #${m.id} ${m.title} - ${workDate}${rep ? "" : " (non signé)"}`,
         html: html + photoNote, attachments,
-      }),
-    });
-    if (!r.ok) return json({ error: await r.text() }, 502);
+      });
+    } catch (e) { return json({ error: String((e as Error).message ?? e) }, 502); }
     if (rep) await admin.from("day_reports").update({ emailed: true }).eq("id", rep.id);
-    return json({ ok: true, signed: !!rep, to: recipients });
+    return json({ ok: true, signed: !!rep, to: recipients, via: sent.via });
   } catch (e) {
     return json({ error: String(e) }, 500);
   }
