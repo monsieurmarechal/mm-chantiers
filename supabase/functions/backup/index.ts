@@ -101,13 +101,14 @@ Deno.serve(async (req) => {
     // Envoi par e-mail (si Resend configuré et archive < 30 Mo)
     let emailed = false, mailError: string | undefined;
     const key = Deno.env.get("RESEND_API_KEY");
-    const { data: settings } = await admin.from("settings").select("report_email").eq("id", 1).single();
+    const { data: settings } = await admin.from("settings").select("report_email, mail_from, reply_to").eq("id", 1).single();
     if (key && settings?.report_email && zip.length < 30_000_000) {
       const r = await fetch("https://api.resend.com/emails", {
         method: "POST",
         headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
         body: JSON.stringify({
-          from: Deno.env.get("MAIL_FROM") ?? "Monsieur Maréchal <onboarding@resend.dev>",
+          from: settings?.mail_from || Deno.env.get("MAIL_FROM") || "Monsieur Maréchal <onboarding@resend.dev>",
+          ...(settings?.reply_to ? { reply_to: settings.reply_to } : {}),
           to: [settings.report_email],
           subject: `Sauvegarde ${source} Monsieur Maréchal - ${date}`,
           html: `<p>Sauvegarde ${source} du ${date} en pièce jointe (${(zip.length / 1024).toFixed(0)} Ko).</p>` +
