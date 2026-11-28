@@ -668,3 +668,6 @@ $job$);
 alter table public.settings add column if not exists mail_from text;
 alter table public.settings add column if not exists reply_to text;
 update public.settings set reply_to = 'monsieur.marechal@proton.me' where id = 1 and reply_to is null;
+
+-- Migration 008 : adresse de réponse affichée aux clients
+update public.settings set reply_to = 'info@monsieurmarechal.be' where id = 1;
