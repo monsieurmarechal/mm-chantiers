@@ -1,8 +1,8 @@
 // Service worker : met en cache l'interface (pas les données).
-const CACHE = "mm-chantiers-v2";
+const CACHE = "mm-chantiers-v3";
 const ASSETS = [
   "./", "./index.html", "./css/app.css", "./manifest.webmanifest",
-  "./js/app.js", "./js/core.js", "./js/config.js", "./js/geo.js", "./js/missions.js", "./js/hr.js", "./js/admin.js",
+  "./js/app.js", "./js/core.js", "./js/config.js", "./js/geo.js", "./js/missions.js", "./js/checklist.js", "./js/hr.js", "./js/admin.js",
   "./icons/icon-192.png", "./icons/icon-512.png",
 ];
 

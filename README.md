@@ -12,6 +12,7 @@ Application web installable sur Android (PWA) : ordres de mission, pointages, si
 | Fonction | Admin | RH | Collaborateur |
 |---|---|---|---|
 | Créer / modifier les ordres de mission (adresse, distance atelier auto, heure, travail, matériel, outillage, pièces jointes) | Oui | Oui | Consultation de ses chantiers |
+| Listes à cocher par chantier (fournitures, outillage) : « Prêt » puis « Chargé » | Contenu + coches | Contenu + coches | Coches, si affecté |
 | Base clients (sélection directe avec adresse et distance) | Oui | Oui | Non |
 | Liste des outils du magasin central (création, suppression) | Oui | Oui | Non |
 | Adresse de l'atelier, e-mail de réception des rapports | Oui | Non | Non |
