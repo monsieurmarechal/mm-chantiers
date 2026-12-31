@@ -259,3 +259,17 @@ ul.plain { list-style: none; padding: 0; margin: 0; } ul.plain li { padding: 6px
   .pr-foot { margin-top: 14px; font-size: 8pt; color: #777; border-top: 1px solid #ddd; padding-top: 4px; }
   #print-area .neg { color: #b00; }
   #print-area .cal-day { min-height: 70px; } #print-area .ev { font-size: 7pt; } #print-area .cal-head { background: var(--anth) !important; }
+
+/* Listes à cocher des chantiers */
+.ck-h { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+.ck { list-style: none; margin: 0 0 14px; padding: 0; }
+.ck li { display: flex; align-items: center; gap: 6px; padding: 6px 4px 6px 8px; border-bottom: 1px solid var(--line); border-left: 4px solid transparent; }
+.ck li.ready { border-left-color: #F18E15; }
+.ck li.loaded { border-left-color: var(--green); }
+.ck-l { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ck-l small { display: block; }
+.ck-box { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-width: 56px; min-height: 48px; font-size: .75rem; cursor: pointer; }
+.ck-box input { width: 24px; height: 24px; margin: 0; padding: 0; accent-color: var(--green); }
+
+/* Téléphone : les colonnes ne débordent plus de l'écran */
+.grid2 > *, .form > *, .panel > * { min-width: 0; max-width: 100%; }
