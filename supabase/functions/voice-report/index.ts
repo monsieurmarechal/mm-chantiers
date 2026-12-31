@@ -81,7 +81,8 @@ function summaryOf(c: any): string {
   return (p?.completions ?? []).map((x: any) => typeof x === "string" ? x : x?.text ?? x?.content ?? "").filter(Boolean).join("\n\n").trim();
 }
 function transcriptOf(c: any): string {
-  if (typeof c.simple_transcript === "string") return c.simple_transcript.trim();
+  // Leexi attribue la voix au titulaire de la licence : on retire « Nom (00:02 - 00:30) », l'auteur réel est dans l'application
+  if (typeof c.simple_transcript === "string") return c.simple_transcript.replace(/^[^\n()]{0,80}\(\d{1,2}(?::\d{2}){1,2} - \d{1,2}(?::\d{2}){1,2}\)[ \t]*:?\s*/gm, "").trim();
   if (!Array.isArray(c.transcript)) return "";
   return c.transcript.map((s: any) => (s.items ?? []).map((i: any) => i.content ?? i.text ?? i.word ?? "").join(" ").replace(/\s+([.,])/g, "$1")).join("\n").trim();
 }
@@ -101,8 +102,9 @@ async function fetchReady(admin: any, rows: any[]) {
     if (uuid) {
       const c = (await leexi(`/calls/${uuid}`)).data ?? {};
       const summary = summaryOf(c), transcript = transcriptOf(c);
-      // Le résumé arrive après la transcription : on l'attend 15 minutes au plus
-      if (summary || (transcript && age > 15 * 60_000)) {
+      // Dictée courte : le texte suffit. Dictée longue : on attend le résumé 8 minutes au plus
+      if (summary || (transcript && ((r.duration_s ?? 0) < 180 || age > 8 * 60_000))) {
+        if (!summary) console.info("Sans résumé", JSON.stringify((c.prompts ?? []).map((x: any) => [x.category, x.completions?.length ?? 0])));
         await admin.from("voice_reports").update({ leexi_uuid: uuid, summary, transcript, status: "a_relire", error: null }).eq("id", r.id).eq("status", "en_cours");
         ready++;
         continue;
@@ -151,7 +153,7 @@ Deno.serve(async (req) => {
         const { error } = await admin.storage.from(BUCKET).remove([d.audio_path]);
         if (!error) await admin.from("voice_reports").update({ audio_path: null }).eq("id", d.id);
       }
-      const { data: rows } = await mine(admin.from("voice_reports").select("id, sent_at, leexi_uuid").eq("status", "en_cours")).order("sent_at").limit(10);
+      const { data: rows } = await mine(admin.from("voice_reports").select("id, sent_at, leexi_uuid, duration_s").eq("status", "en_cours")).order("sent_at").limit(10);
       return json({ ok: true, ready: rows?.length ? await fetchReady(admin, rows) : 0 });
     }
     return json({ error: "Action inconnue" }, 400);
