@@ -2,6 +2,7 @@ import {
   sb, state, q, esc, view, toast, modal, confirmBox, busy, formData, isStaff, isAdmin, callFn,
   STATUS, todayStr, fmtDate, fmtTime, fmtDateTime, fmtH, hoursBetween, toIso, toHHMM, nowHHMM, nameOf, loadProfiles, printDoc, makePdf, mailFileModal,
 } from "./core.js";
+import { loadItems, saveItems, splitMaterials, linesOf, renderChecklists, checklistPrintHtml, checklistText } from "./checklist.js";
 import { locateFromWorkshop, startTracking, stopTracking, sendPositionOnce } from "./geo.js";
 
 const statusBadge = (s) => `<span class="badge st-${s}">${STATUS[s] || s}</span>`;
@@ -77,6 +78,8 @@ export async function renderForm(id, params = {}) {
     members = (await q(sb.from("mission_members").select("user_id").eq("mission_id", id))).map((x) => x.user_id);
     mtools = await q(sb.from("mission_tools").select("*").eq("mission_id", id));
   }
+  const chk = await loadItems(id);
+  const listTxt = (kind) => esc(chk.items.filter((x) => x.kind === kind).map((x) => x.label).join("\n"));
   const workers = state.profiles.filter((p) => p.active);
   const toolQty = (tid) => mtools.find((t) => t.tool_id === tid)?.qty;
 
@@ -109,8 +112,15 @@ export async function renderForm(id, params = {}) {
       </fieldset>
       <fieldset class="span2"><legend>Travail à réaliser</legend>
         <label>Description du travail<textarea name="description" rows="4">${esc(m.description || "")}</textarea></label>
-        <label>Matériel à emporter (matériaux, fournitures)<textarea name="materials" rows="3">${esc(m.materials || "")}</textarea></label>
+        <label>${chk.ok ? "Remarques sur le matériel" : "Matériel à emporter (matériaux, fournitures)"}<textarea name="materials" rows="3">${esc(m.materials || "")}</textarea></label>
+        ${chk.ok ? `<button type="button" class="btn small ghost" id="tolists">Répartir ce texte dans les listes à cocher</button>` : ""}
       </fieldset>
+      ${chk.ok ? `<fieldset class="span2"><legend>Listes à cocher</legend>
+        <p class="muted small">Un article par ligne, avec la quantité. L'équipe coche « Prêt » puis « Chargé » sur la fiche du chantier.</p>
+        <div class="grid2">
+          <label>Fournitures<textarea name="list_fourniture" rows="8" placeholder="Drain Ø 90 : 20 m">${listTxt("fourniture")}</textarea></label>
+          <label>Outillage et location<textarea name="list_outillage" rows="8" placeholder="Carotteuse Ø 110">${listTxt("outillage")}</textarea></label>
+        </div></fieldset>` : ""}
       <fieldset class="span2"><legend>Outillage spécifique (magasin central)</legend>
         <input type="search" id="toolsearch" placeholder="Filtrer les outils…">
         <div class="tools-pick">${tools.length ? tools.map((t) => `
@@ -143,6 +153,18 @@ export async function renderForm(id, params = {}) {
   };
   f.querySelector("#members").addEventListener("change", refreshLeader);
   refreshLeader();
+
+  const toLists = f.querySelector("#tolists");
+  if (toLists) toLists.onclick = () => {
+    const r = splitMaterials(f.materials.value, tools.filter((t) => f[`t_${t.id}`]?.checked).map((t) => t.name));
+    if (!r.fourniture.length && !r.outillage.length) return toast("Aucune ligne commençant par un tiret", "warn");
+    for (const kind of ["fourniture", "outillage"]) {
+      const cur = linesOf(f[`list_${kind}`].value);
+      f[`list_${kind}`].value = [...cur, ...r[kind].filter((x) => !cur.includes(x))].join("\n");
+    }
+    f.materials.value = r.rest.join("\n");
+    toast("Listes remplies : vérifiez puis enregistrez");
+  };
 
   f.querySelector("#toolsearch").oninput = (e) => {
     const s = e.target.value.toLowerCase();
@@ -195,8 +217,12 @@ export async function renderForm(id, params = {}) {
       if (memberIds.length) await q(sb.from("mission_members").insert(memberIds.map((u) => ({ mission_id: mid, user_id: u }))));
 
       const toolRows = tools.filter((t) => f[`t_${t.id}`]?.checked).map((t) => ({ mission_id: mid, tool_id: t.id, qty: +f[`q_${t.id}`].value || 1 }));
-      await q(sb.from("mission_tools").delete().eq("mission_id", mid));
-      if (toolRows.length) await q(sb.from("mission_tools").insert(toolRows));
+      // Seuls les outils retirés sont supprimés : les coches des autres sont conservées
+      const oldTools = (await q(sb.from("mission_tools").select("tool_id").eq("mission_id", mid))).map((x) => x.tool_id);
+      const gone = oldTools.filter((t) => !toolRows.some((r) => r.tool_id === t));
+      if (gone.length) await q(sb.from("mission_tools").delete().eq("mission_id", mid).in("tool_id", gone));
+      if (toolRows.length) await q(sb.from("mission_tools").upsert(toolRows, { onConflict: "mission_id,tool_id" }));
+      if (chk.ok) await saveItems(mid, { fourniture: linesOf(d.list_fourniture), outillage: linesOf(d.list_outillage) });
 
       for (const file of f.files.files) await uploadFile(mid, file);
       toast("Ordre de mission enregistré");
@@ -235,10 +261,12 @@ export async function renderDetail(id) {
   const v = view();
   const uid = state.session.user.id;
   const m = await q(sb.from("missions").select("*, clients(*)").eq("id", id).single());
-  const [members, mtools, reports] = await Promise.all([
+  const getTools = () => q(sb.from("mission_tools").select("*, tools(name, category, location)").eq("mission_id", id).order("tool_id"));
+  let [members, mtools, reports, chk] = await Promise.all([
     q(sb.from("mission_members").select("user_id").eq("mission_id", id)),
-    q(sb.from("mission_tools").select("qty, tools(name, category, location)").eq("mission_id", id)),
+    getTools(),
     q(sb.from("day_reports").select("*").eq("mission_id", id).order("work_date", { ascending: false })),
+    loadItems(id),
   ]);
   if (!state.profiles.length) await loadProfiles();
   const memberIds = members.map((x) => x.user_id);
@@ -266,9 +294,10 @@ export async function renderDetail(id) {
           <dt>Équipe</dt><dd>${memberIds.map((u) => esc(nameOf(u)) + (u === m.team_leader_id ? ` <span class="badge leader">Chef d'équipe</span>` : "")).join("<br>") || "-"}</dd>
         </dl>
         <h4>Description du travail</h4><p class="pre">${esc(m.description || "-")}</p>
+        ${chk.ok ? `${m.materials ? `<h4>Remarques sur le matériel</h4><p class="pre">${esc(m.materials)}</p>` : ""}<div id="checklists"></div>` : `
         <h4>Matériel à emporter</h4><p class="pre">${esc(m.materials || "-")}</p>
         <h4>Outillage spécifique</h4>
-        ${mtools.length ? `<ul>${mtools.map((x) => `<li>${x.qty} × ${esc(x.tools?.name)} <span class="muted">${esc(x.tools?.location || "")}</span></li>`).join("")}</ul>` : `<p class="muted">Aucun</p>`}
+        ${mtools.length ? `<ul>${mtools.map((x) => `<li>${x.qty} × ${esc(x.tools?.name)} <span class="muted">${esc(x.tools?.location || "")}</span></li>`).join("")}</ul>` : `<p class="muted">Aucun</p>`}`}
         <h4>Plans et documents</h4><div id="files"></div>
         <div class="actions"><button class="btn ghost" id="print">🖨 Imprimer l'ordre de mission</button></div>
         ${staff ? `<div class="actions">
@@ -291,6 +320,11 @@ export async function renderDetail(id) {
 
   renderFiles(id, v.querySelector("#files"), false);
 
+  if (chk.ok) renderChecklists(v.querySelector("#checklists"), {
+    missionId: id, items: chk.items, mtools, canTick: isMember || staff,
+    reload: async () => { [chk, mtools] = await Promise.all([loadItems(id), getTools()]); return { items: chk.items, mtools }; },
+  });
+
   v.querySelector("#wd").onchange = (e) => {
     workDate = e.target.value;
     sessionStorage.setItem(`mm_wd_${id}`, workDate);
@@ -299,11 +333,11 @@ export async function renderDetail(id) {
 
   v.querySelector("#print").onclick = async () => {
     const files = await q(sb.from("mission_files").select("name").eq("mission_id", id));
-    printDoc(`Ordre de mission n° ${m.id}`, orderPrintHtml(m, memberIds, mtools, files), { subtitle: m.title });
+    printDoc(`Ordre de mission n° ${m.id}`, orderPrintHtml(m, memberIds, mtools, files, chk), { subtitle: m.title });
   };
 
   if (staff) {
-    v.querySelector("#share").onclick = () => shareOrder(m, memberIds, mtools);
+    v.querySelector("#share").onclick = () => shareOrder(m, memberIds, mtools, chk);
     const del = v.querySelector("#del");
     if (del) del.onclick = async () => {
       if (!(await confirmBox("Supprimer définitivement cet ordre de mission, ses pointages et rapports ?"))) return;
@@ -536,7 +570,7 @@ function punchField(name, label, e, locked) {
     ${locked ? "" : `<button type="button" class="btn small" data-now="${name}">Maintenant</button>`}</div></div>`;
 }
 
-function orderPrintHtml(m, memberIds, mtools, files) {
+function orderPrintHtml(m, memberIds, mtools, files, chk) {
   const row = (k, val) => `<tr><th>${k}</th><td>${val}</td></tr>`;
   return `
     <table class="pr-kv">
@@ -549,10 +583,11 @@ function orderPrintHtml(m, memberIds, mtools, files) {
       ${row("Statut", STATUS[m.status] || m.status)}
     </table>
     <h3>Description du travail</h3><p class="pre">${esc(m.description || "-")}</p>
+    ${chk.ok ? `${m.materials ? `<h3>Remarques sur le matériel</h3><p class="pre">${esc(m.materials)}</p>` : ""}${checklistPrintHtml(chk.items, mtools)}` : `
     <h3>Matériel à emporter</h3><p class="pre">${esc(m.materials || "-")}</p>
     <h3>Outillage spécifique</h3>
     ${mtools.length ? `<table class="table"><thead><tr><th style="width:30px">✓</th><th>Qté</th><th>Outil</th><th>Emplacement</th></tr></thead><tbody>
-      ${mtools.map((x) => `<tr><td>☐</td><td>${x.qty}</td><td>${esc(x.tools?.name)}</td><td>${esc(x.tools?.location || "")}</td></tr>`).join("")}</tbody></table>` : "<p>Aucun</p>"}
+      ${mtools.map((x) => `<tr><td>☐</td><td>${x.qty}</td><td>${esc(x.tools?.name)}</td><td>${esc(x.tools?.location || "")}</td></tr>`).join("")}</tbody></table>` : "<p>Aucun</p>"}`}
     ${files.length ? `<h3>Documents joints (dans l'application)</h3><ul>${files.map((f) => `<li>${esc(f.name)}</li>`).join("")}</ul>` : ""}
     <h3>Pointage et observations</h3>
     <table class="table pr-fill"><thead><tr><th>Collaborateur</th><th>Arrivée atelier</th><th>Arrivée chantier</th><th>Fin chantier</th></tr></thead><tbody>
@@ -561,7 +596,7 @@ function orderPrintHtml(m, memberIds, mtools, files) {
     <div class="pr-sign"><div>Nom du client :</div><div>Signature pour accord :</div></div>`;
 }
 
-function orderText(m, memberIds, mtools) {
+function orderText(m, memberIds, mtools, chk) {
   return [
     `ORDRE DE MISSION #${m.id} - Monsieur Maréchal`,
     `Chantier : ${m.title}`,
@@ -574,13 +609,13 @@ function orderText(m, memberIds, mtools) {
     `Équipe : ${memberIds.map((u) => nameOf(u) + (u === m.team_leader_id ? " (chef d'équipe)" : "")).join(", ")}`,
     "", `Travail : ${m.description || "-"}`,
     `Matériel : ${m.materials || "-"}`,
-    `Outillage : ${mtools.map((x) => `${x.qty} x ${x.tools?.name}`).join(", ") || "-"}`,
+    ...(chk.ok ? checklistText(chk.items, mtools) : [`Outillage : ${mtools.map((x) => `${x.qty} x ${x.tools?.name}`).join(", ") || "-"}`]),
     "", `Détail et documents : ${location.origin + location.pathname}#/mission/${m.id}`,
   ].filter((l) => l !== null).join("\n");
 }
 
-function shareOrder(m, memberIds, mtools) {
-  const txt = orderText(m, memberIds, mtools);
+function shareOrder(m, memberIds, mtools, chk) {
+  const txt = orderText(m, memberIds, mtools, chk);
   const team = memberIds.map((u) => state.profiles.find((p) => p.id === u)).filter(Boolean);
   const emails = team.map((p) => p.email).filter(Boolean).join(",");
   const md = modal("Envoyer l'ordre de mission", `
@@ -611,7 +646,7 @@ function shareOrder(m, memberIds, mtools) {
       let pdf = null;
       if (f.pdf.checked) {
         const files = await q(sb.from("mission_files").select("name").eq("mission_id", m.id));
-        const file = await makePdf(`Ordre de mission n° ${m.id}`, orderPrintHtml(m, memberIds, mtools, files), { subtitle: m.title });
+        const file = await makePdf(`Ordre de mission n° ${m.id}`, orderPrintHtml(m, memberIds, mtools, files, chk), { subtitle: m.title });
         const b64 = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1]); r.onerror = rej; r.readAsDataURL(file); });
         pdf = { filename: file.name, content: b64 };
       }

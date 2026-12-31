@@ -143,7 +143,7 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").ca
 // ---------- Détection des nouvelles versions ----------
 // Une application ouverte garde son code en mémoire : on compare régulièrement la version
 // chargée à celle publiée et on propose un rechargement propre.
-const APP_FILES = ["index.html", "css/app.css", "js/app.js", "js/core.js", "js/config.js", "js/geo.js", "js/missions.js", "js/hr.js", "js/admin.js", "sw.js"];
+const APP_FILES = ["index.html", "css/app.css", "js/app.js", "js/core.js", "js/config.js", "js/geo.js", "js/missions.js", "js/checklist.js", "js/hr.js", "js/admin.js", "sw.js"];
 
 async function forceUpdate() {
   try {

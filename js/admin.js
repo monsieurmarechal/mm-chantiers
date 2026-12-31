@@ -209,7 +209,7 @@ export async function renderSettings() {
 // =====================================================================
 const BACKUP_TABLES = [
   ["export_prestations", "Prestations (lisible)"], ["profiles", "Utilisateurs"], ["clients", "Clients"], ["tools", "Outils"],
-  ["missions", "Ordres de mission"], ["mission_members", "Équipes des chantiers"], ["mission_tools", "Outillage des chantiers"],
+  ["missions", "Ordres de mission"], ["mission_members", "Équipes des chantiers"], ["mission_tools", "Outillage des chantiers"], ["mission_items", "Listes à cocher"],
   ["mission_files", "Documents joints (liste)"], ["time_entries", "Pointages (brut)"], ["day_reports", "Rapports signés"],
   ["mission_photos", "Photos (liste)"], ["leave_types", "Types de congés"], ["leave_requests", "Demandes de congé"],
   ["leave_allocations", "Droits aux congés"], ["overtime_adjustments", "Mouvements d'heures sup."], ["settings", "Paramètres"],
@@ -274,7 +274,8 @@ function bindBackup(v) {
     const counts = [];
     for (const [t, label] of BACKUP_TABLES) {
       prog.textContent = `Export : ${label}…`;
-      const rows = await fetchAll(t);
+      // Table absente tant que la migration 009 n'est pas installée
+      const rows = await fetchAll(t).catch((er) => { if (t === "mission_items") return []; throw er; });
       zip.file(`${t}.csv`, toCsv(rows));
       counts.push(`${t} : ${rows.length} ligne(s)`);
     }
