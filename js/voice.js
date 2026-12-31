@@ -26,7 +26,7 @@ function cardHtml(r, withMission) {
     <div class="ck-h"><b>${esc(nameOf(r.user_id))}</b><span class="badge st-${BADGE[r.status]}">${LABEL[r.status]}</span></div>
     <div class="muted small">${withMission ? "" : `${fmtDate(r.work_date)} · `}dicté le ${fmtDateTime(r.created_at)}${r.duration_s ? ` · ${mmss(r.duration_s)}` : ""}</div>
     ${r.error && r.status === "a_envoyer" ? `<p class="err small">${esc(r.error)}</p>` : ""}
-    ${r.status === "en_cours" ? `<p class="muted small">Le texte arrive en général après quelques minutes. Vous pouvez fermer l'application.</p>` : ""}
+    ${r.status === "en_cours" ? `<p class="muted small">Le texte arrive en général après quelques minutes. Il s'affichera ici tout seul. Vous pouvez aussi fermer l'application.</p>` : ""}
     ${edit ? `<label class="vr-l">Relisez, surtout les chiffres et les noms<textarea rows="8" data-text>${esc(bodyOf(r))}</textarea></label>` : ""}
     ${r.status === "valide" ? `<p class="pre" data-final>${esc(r.text)}</p>` : ""}
     ${r.transcript && r.summary && r.status !== "en_cours" ? `<details><summary class="small">Transcription complète</summary><p class="pre small">${esc(r.transcript)}</p></details>` : ""}
@@ -76,10 +76,22 @@ function bindCards(el, rows, reload) {
 const reportHtml = (rows) => rows.map((r) => `<h3>${fmtDate(r.work_date)} · ${esc(r.missions?.title || "")} · ${esc(nameOf(r.user_id))}</h3>
   <p class="pre">${esc(r.text)}</p><p style="font-size:8pt;color:#777">Validé par ${esc(nameOf(r.validated_by))} le ${fmtDateTime(r.validated_at)}</p>`).join("");
 
-// Demande au serveur les textes prêts, sans bloquer l'affichage
-async function refreshPending(rows) {
-  if (!rows.some((r) => r.status === "en_cours")) return 0;
-  return (await callFn("voice-report", { action: "check" })).ready;
+// Demande au serveur les textes prêts toutes les 30 s tant que la page reste ouverte
+let pollTimer = null;
+function pollPending(list, rows, reload) {
+  clearTimeout(pollTimer);
+  if (!rows.some((r) => r.status === "en_cours")) return;
+  const tick = async () => {
+    if (!list.isConnected) return;
+    // Pas d'actualisation pendant qu'on corrige un texte ou qu'on écoute
+    const busyHere = list.contains(document.activeElement) && document.activeElement.matches("textarea");
+    if (!document.hidden && !busyHere) {
+      try { if ((await callFn("voice-report", { action: "check" })).ready) { toast("Un rapport est prêt à relire"); return reload(); } }
+      catch (e) { console.warn(e.message); }
+    }
+    pollTimer = setTimeout(tick, 30000);
+  };
+  tick();
 }
 
 // ---------- Enregistreur dans la fiche du chantier ----------
@@ -89,14 +101,14 @@ export async function renderVoice(el, mission, workDate) {
   if (!voiceOn()) { el.innerHTML = ""; return; }
   el.innerHTML = `<h4>Rapport de journée vocal · ${fmtDate(workDate)}</h4><div data-rec></div><div data-list></div>`;
   const rec = el.querySelector("[data-rec]"), list = el.querySelector("[data-list]");
-  const load = async (check = true) => {
+  const load = async () => {
     const rows = await q(sb.from("voice_reports").select("*, missions(title)").eq("mission_id", mission.id).eq("work_date", workDate).order("created_at"));
     if (!list.isConnected) return;
     list.innerHTML = rows.map((r) => cardHtml(r)).join("");
-    bindCards(list, rows, () => load(false));
-    if (check) refreshPending(rows).then((n) => n && load(false)).catch((e) => console.warn(e.message));
+    bindCards(list, rows, load);
+    pollPending(list, rows, load);
   };
-  if (canDictate()) recorder(rec, mission, workDate, () => load(false));
+  if (canDictate()) recorder(rec, mission, workDate, load);
   await load();
 }
 
@@ -188,7 +200,7 @@ window.addEventListener("beforeunload", (e) => { if (session?.rec || session?.bl
 // ---------- Menu « Rapports de journée » ----------
 export async function renderReports() {
   const v = view(), staff = isStaff();
-  const f = { from: todayStr(new Date(Date.now() - 30 * 864e5)), to: todayStr(), s: "" };
+  const f = { from: todayStr(new Date(Date.now() - 30 * 864e5)), to: todayStr(new Date(Date.now() + 14 * 864e5)), s: "" };
   v.innerHTML = `<div class="page-h"><h2>${staff ? "Rapports de journée" : "Mes rapports de journée"}</h2>
       ${staff ? `<button class="btn ghost" id="rp">🖨 Imprimer / PDF</button>` : ""}</div>
     <form class="filters" id="rf"><label>Du <input type="date" name="from" value="${f.from}"></label><label>Au <input type="date" name="to" value="${f.to}"></label>
@@ -204,22 +216,21 @@ export async function renderReports() {
       ${g.map((r, i) => `${i && g[i - 1].work_date === r.work_date ? "" : `<h4>${fmtDate(r.work_date)}</h4>`}${cardHtml(r, true)}`).join("")}</section>`).join("")
       || `<p class="muted">Aucun rapport sur la période.</p>`;
   };
-  const load = async (check) => {
+  const load = async () => {
     rows = await q(sb.from("voice_reports").select("*, missions(title)").gte("work_date", f.from).lte("work_date", f.to).order("work_date", { ascending: false }).order("created_at"));
     if (!list.isConnected) return;
-    draw(); bindCards(list, rows, () => load(false));
-    if (check) refreshPending(rows).then((n) => n && load(false)).catch((e) => toast(e.message, "warn"));
+    draw(); bindCards(list, rows, load); pollPending(list, rows, load);
   };
   const form = v.querySelector("#rf");
   form.onsubmit = (e) => e.preventDefault();
   form.oninput = (e) => {
     f[e.target.name] = e.target.value;
-    if (e.target.name === "s") draw(); else if (f.from && f.to) load(false).catch((er) => toast(er.message, "err"));
+    if (e.target.name === "s") draw(); else if (f.from && f.to) load().catch((er) => toast(er.message, "err"));
   };
   if (staff) v.querySelector("#rp").onclick = () => {
     const ok = shown.filter((r) => r.status === "valide");
     if (!ok.length) return toast("Aucun rapport validé à imprimer", "warn");
     printDoc("Rapports de journée", reportHtml(ok), { subtitle: `Du ${fmtDate(f.from)} au ${fmtDate(f.to)}` });
   };
-  await load(true);
+  await load();
 }
