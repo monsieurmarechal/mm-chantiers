@@ -3,6 +3,7 @@ import {
   STATUS, todayStr, fmtDate, fmtTime, fmtDateTime, fmtH, hoursBetween, toIso, toHHMM, nowHHMM, nameOf, loadProfiles, printDoc, makePdf, mailFileModal,
 } from "./core.js";
 import { loadItems, saveItems, splitMaterials, linesOf, renderChecklists, checklistPrintHtml, checklistText } from "./checklist.js";
+import { renderVoice } from "./voice.js";
 import { locateFromWorkshop, startTracking, stopTracking, sendPositionOnce } from "./geo.js";
 
 const statusBadge = (s) => `<span class="badge st-${s}">${STATUS[s] || s}</span>`;
@@ -309,6 +310,7 @@ export async function renderDetail(id) {
         <div class="row between"><h3>Pointage</h3>
           <label class="inline">Jour <input type="date" id="wd" value="${workDate}" min="${m.scheduled_date}" max="${last}"></label></div>
         <div id="pointage"></div>
+        <div id="voice"></div>
         <div id="photos"></div>
         <div id="team"></div>
         <div id="report" class="actions"></div>
@@ -404,6 +406,9 @@ export async function renderDetail(id) {
         <div class="note-boxes">${box("note", "Note")}${box("technical_note", "Remarque technique")}${box("exclusion_note", "Note d'exclusion (travaux non réalisés / hors prestation)")}</div>
         <p class="muted small">Pour modifier une remarque : bouton <b>Corriger</b> dans les pointages de l'équipe.</p>`);
     }
+
+    // Rapport de journée dicté
+    if (isMember || staff) renderVoice(v.querySelector("#voice"), m, workDate).catch((e) => toast(e.message, "err"));
 
     // Photos de réalisation de la journée
     const phz = v.querySelector("#photos");

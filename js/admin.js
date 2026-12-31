@@ -153,6 +153,9 @@ export async function renderSettings() {
         <p class="muted small">Tous les e-mails de l'application (rapports, copies aux clients, sauvegardes) partent de l'adresse <b>Gmail</b> de l'entreprise (secrets GMAIL_USER et GMAIL_APP_PASSWORD dans Supabase, voir le manuel administrateur).</p>
         <label>Adresse de réponse et de signature<input type="email" name="reply_to" value="${esc(s.reply_to || "")}" placeholder="info@monsieurmarechal.be"></label>
         <p class="muted small">Adresse affichée aux clients : leurs réponses arrivent à cette adresse. Elle figure aussi en signature des e-mails préparés depuis votre messagerie.</p>
+        ${s.voice_access ? `<h4>Rapports vocaux</h4><label>Qui peut dicter un rapport de journée<select name="voice_access">
+          ${[["off", "Personne (désactivé)"], ["staff", "Admin et RH seulement (essai)"], ["all", "Toute l'équipe"]].map(([k, l]) => `<option value="${k}" ${k === s.voice_access ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+        <p class="muted small">Les enregistrements sont transcrits par Leexi. Informez l'équipe avant de choisir « Toute l'équipe ».</p>` : ""}
         <input type="hidden" name="mail_from" value="${esc(s.mail_from || "")}">
         <div class="row"><button class="btn">Enregistrer</button>
           <button type="button" class="btn ghost" id="mailtest">✉ Envoyer un e-mail de test</button></div>
@@ -209,7 +212,7 @@ export async function renderSettings() {
 // =====================================================================
 const BACKUP_TABLES = [
   ["export_prestations", "Prestations (lisible)"], ["profiles", "Utilisateurs"], ["clients", "Clients"], ["tools", "Outils"],
-  ["missions", "Ordres de mission"], ["mission_members", "Équipes des chantiers"], ["mission_tools", "Outillage des chantiers"], ["mission_items", "Listes à cocher"],
+  ["missions", "Ordres de mission"], ["mission_members", "Équipes des chantiers"], ["mission_tools", "Outillage des chantiers"], ["mission_items", "Listes à cocher"], ["voice_reports", "Rapports vocaux"],
   ["mission_files", "Documents joints (liste)"], ["time_entries", "Pointages (brut)"], ["day_reports", "Rapports signés"],
   ["mission_photos", "Photos (liste)"], ["leave_types", "Types de congés"], ["leave_requests", "Demandes de congé"],
   ["leave_allocations", "Droits aux congés"], ["overtime_adjustments", "Mouvements d'heures sup."], ["settings", "Paramètres"],
@@ -274,8 +277,8 @@ function bindBackup(v) {
     const counts = [];
     for (const [t, label] of BACKUP_TABLES) {
       prog.textContent = `Export : ${label}…`;
-      // Table absente tant que la migration 009 n'est pas installée
-      const rows = await fetchAll(t).catch((er) => { if (t === "mission_items") return []; throw er; });
+      // Table absente tant que la migration 009 ou 010 n'est pas installée
+      const rows = await fetchAll(t).catch((er) => { if (["mission_items", "voice_reports"].includes(t)) return []; throw er; });
       zip.file(`${t}.csv`, toCsv(rows));
       counts.push(`${t} : ${rows.length} ligne(s)`);
     }

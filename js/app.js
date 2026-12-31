@@ -3,6 +3,7 @@ import { SUPABASE_ANON_KEY, APP_VERSION } from "./config.js";
 import * as M from "./missions.js";
 import * as H from "./hr.js";
 import * as A from "./admin.js";
+import { renderReports, voiceOn } from "./voice.js";
 import { startTracking, stopTracking } from "./geo.js";
 
 // ---------- Navigation selon le rôle ----------
@@ -12,6 +13,7 @@ function navItems() {
     ["#/missions", r === "collaborateur" ? "Mes chantiers" : "Ordres de mission", "🏗"],
     ["#/conges", "Congés / heures sup.", "🗓"],
   ];
+  if (voiceOn() && (isStaff() || state.settings.voice_access === "all")) items.push(["#/rapports", r === "collaborateur" ? "Mes rapports" : "Rapports de journée", "🎤"]);
   if (isStaff()) items.push(["#/compteurs", "Compteurs congés", "🧮"], ["#/types-conges", "Types de congés", "🏷"], ["#/rh", "Récap. prestations", "📊"], ["#/calendrier", "Calendrier", "📅"], ["#/clients", "Clients", "👥"], ["#/outils", "Outils", "🧰"], ["#/utilisateurs", "Utilisateurs", "🔐"]);
   if (isAdmin()) items.push(["#/carte", "Localisation", "📍"], ["#/parametres", "Paramètres", "⚙"]);
   items.push(["#/compte", "Mon compte", "👤"]);
@@ -50,6 +52,7 @@ async function route() {
     else if (p[0] === "mission" && p[2] === "edit") await M.renderForm(p[1]);
     else if (p[0] === "mission" && p[2] === "sign") await M.renderSign(p[1], p[3]);
     else if (p[0] === "mission") await M.renderDetail(p[1]);
+    else if (p[0] === "rapports") await renderReports();
     else if (p[0] === "conges") await H.renderLeaves();
     else if (p[0] === "compteurs" && p[1]) await H.renderWorkerSheet(p[1]);
     else if (p[0] === "compteurs") await H.renderCounters();
@@ -143,7 +146,7 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").ca
 // ---------- Détection des nouvelles versions ----------
 // Une application ouverte garde son code en mémoire : on compare régulièrement la version
 // chargée à celle publiée et on propose un rechargement propre.
-const APP_FILES = ["index.html", "css/app.css", "js/app.js", "js/core.js", "js/config.js", "js/geo.js", "js/missions.js", "js/checklist.js", "js/hr.js", "js/admin.js", "sw.js"];
+const APP_FILES = ["index.html", "css/app.css", "js/app.js", "js/core.js", "js/config.js", "js/geo.js", "js/missions.js", "js/checklist.js", "js/voice.js", "js/hr.js", "js/admin.js", "sw.js"];
 
 async function forceUpdate() {
   try {
