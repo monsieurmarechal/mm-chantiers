@@ -93,11 +93,16 @@ Deno.serve(async (req) => {
       const { data: m } = await admin.from("missions").select("*, clients(name, phone, contact)").eq("id", Number(o.mission_id)).single();
       if (!m) return json({ error: "Chantier introuvable" }, 404);
       const { data: st } = await admin.from("settings").select("*").eq("id", 1).single();
-      const [{ data: mem }, { data: mt }, { data: mf }] = await Promise.all([
+      const [{ data: mem }, { data: mt }, { data: mf }, { data: mi }] = await Promise.all([
         admin.from("mission_members").select("user_id, profiles(full_name)").eq("mission_id", m.id),
         admin.from("mission_tools").select("qty, tools(name, location)").eq("mission_id", m.id),
         admin.from("mission_files").select("name").eq("mission_id", m.id),
+        admin.from("mission_items").select("kind, label").eq("mission_id", m.id).order("sort").order("id"),
       ]);
+      const list = (kind: string, title: string) => {
+        const rows = (mi ?? []).filter((x: any) => x.kind === kind);
+        return rows.length ? `<h3 style="margin:14px 0 4px">${title}</h3><p>${rows.map((x: any) => "☐ " + esc(x.label)).join("<br>")}</p>` : "";
+      };
       const d = (x: string | null) => x ? new Date(x + "T12:00:00").toLocaleDateString("fr-BE") : "";
       const nl = (x: string | null) => esc(x ?? "").replace(/\n/g, "<br>");
       const team = (mem ?? []).map((x: any) => esc(x.profiles?.full_name ?? "") + (x.user_id === m.team_leader_id ? " <b>(chef d'équipe)</b>" : "")).join("<br>");
@@ -114,6 +119,7 @@ Deno.serve(async (req) => {
         <tr><td style="vertical-align:top"><b>Équipe</b></td><td>${team || "-"}</td></tr></table>
         <h3 style="margin:14px 0 4px">Travaux</h3><p>${nl(m.description) || "-"}</p>
         ${m.materials ? `<h3 style="margin:14px 0 4px">Matériel</h3><p>${nl(m.materials)}</p>` : ""}
+        ${list("fourniture", "Fournitures")}${list("outillage", "Outillage et location")}
         ${(mt ?? []).length ? `<h3 style="margin:14px 0 4px">Outillage</h3><p>${(mt ?? []).map((t: any) => `${t.qty} × ${esc(t.tools?.name ?? "")}${t.tools?.location ? " (" + esc(t.tools.location) + ")" : ""}`).join("<br>")}</p>` : ""}
         ${(mf ?? []).length ? `<p><b>Documents joints dans l'application :</b> ${(mf ?? []).map((x: any) => esc(x.name)).join(", ")}</p>` : ""}
         <p style="color:#666;font-size:12px">Envoyé par ${esc(who.full_name ?? "")} depuis l'application Monsieur Maréchal.</p></div>`;
