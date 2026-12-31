@@ -17,6 +17,9 @@ const cors = {
 const json = (b: unknown, s = 200) =>
   new Response(JSON.stringify(b), { status: s, headers: { ...cors, "Content-Type": "application/json" } });
 
+// Leexi refuse les fractions de seconde : 2026-12-31T15:26:50+00:00
+const isoSec = (d: string) => new Date(d).toISOString().replace(/\.\d+Z$/, "+00:00");
+
 const BUCKET = "voice-reports";
 const LEEXI = "https://public-api.leexi.ai/v1";
 
@@ -34,7 +37,8 @@ async function leexi(path: string, init: { method?: string; body?: unknown } = {
     const why: Record<number, string> = {
       401: "clé refusée", 402: "abonnement sans accès API", 403: "permission manquante sur la clé (read_users, read_calls, write_calls)", 429: "trop de demandes, réessayez dans une minute",
     };
-    throw new Error(`Leexi : ${why[r.status] ?? `erreur ${r.status}`}`);
+    let detail = ""; try { detail = String(JSON.parse(txt).message ?? "").slice(0, 200); } catch { /* pas de détail */ }
+    throw new Error(`Leexi : ${why[r.status] ?? `erreur ${r.status}${detail ? ` (${detail})` : ""}`}`);
   }
   try { return JSON.parse(txt); } catch { return {}; }
 }
@@ -62,7 +66,7 @@ async function sendOne(admin: any, r: any) {
   if (!put.ok) { console.error("Envoi audio", put.status, (await put.text()).slice(0, 300)); throw new Error(`Leexi : envoi de l'audio refusé (${put.status})`); }
   const recording_s3_key = p.recording_s3_key ?? p.s3_key ?? p.key ?? decodeURIComponent(new URL(p.url).pathname.slice(1));
   await leexi("/calls", { method: "POST", body: {
-    recording_s3_key, user_uuid, external_id: r.id, direction: "outbound", performed_at: r.created_at, locale: "fr-FR",
+    recording_s3_key, user_uuid, external_id: r.id, direction: "outbound", performed_at: isoSec(r.created_at), locale: "fr-FR",
     title: `Rapport de journée ${r.work_date} - ${r.missions?.title ?? `chantier ${r.mission_id}`}`.slice(0, 200),
     description: `Rapport vocal MM Chantiers ${r.id}`, tags: ["rapport-journee"],
   } });
@@ -83,7 +87,7 @@ function transcriptOf(c: any): string {
 }
 
 async function fetchReady(admin: any, rows: any[]) {
-  const from = new Date(Math.min(...rows.map((r) => +new Date(r.sent_at))) - 3600_000).toISOString();
+  const from = new Date(Math.min(...rows.map((r) => +new Date(r.sent_at))) - 3600_000).toISOString().replace(/\.\d+Z$/, ".000Z");
   const found = new Map<string, string>();
   for (let page = 1; page <= 5 && found.size < rows.length; page++) {
     const calls = (await leexi(`/calls?items=100&page=${page}&order=${encodeURIComponent("created_at desc")}&from=${encodeURIComponent(from)}`)).data ?? [];
