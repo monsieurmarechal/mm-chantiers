@@ -13,6 +13,7 @@ Application web installable sur Android (PWA) : ordres de mission, pointages, si
 |---|---|---|---|
 | Créer / modifier les ordres de mission (adresse, distance atelier auto, heure, travail, matériel, outillage, pièces jointes) | Oui | Oui | Consultation de ses chantiers |
 | Listes à cocher par chantier (fournitures, outillage) : « Prêt » puis « Chargé » | Contenu + coches | Contenu + coches | Coches, si affecté |
+| Rapport de journée dicté, transcrit par Leexi, relu puis classé dans « Rapports de journée » (accès réglable dans Paramètres) | Oui | Oui | Les siens, si ouvert à toute l'équipe |
 | Base clients (sélection directe avec adresse et distance) | Oui | Oui | Non |
 | Liste des outils du magasin central (création, suppression) | Oui | Oui | Non |
 | Adresse de l'atelier, e-mail de réception des rapports | Oui | Non | Non |
