@@ -273,3 +273,15 @@ ul.plain { list-style: none; padding: 0; margin: 0; } ul.plain li { padding: 6px
 
 /* Téléphone : les colonnes ne débordent plus de l'écran */
 .grid2 > *, .form > *, .panel > * { min-width: 0; max-width: 100%; }
+
+/* Rapports de journée vocaux */
+.vr { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 10px 0; }
+.vr textarea { width: 100%; margin-top: 4px; }
+.vr-l { display: block; font-weight: 600; font-size: .85rem; margin: 8px 0; }
+.vr-audio { width: 100%; margin: 8px 0; }
+.vr-rec { display: flex; align-items: center; gap: 12px; padding: 12px; border: 2px solid #c8382c; border-radius: 8px; }
+.vr-rec .btn { margin-left: auto; min-height: 48px; }
+.vr-rec b { font-size: 1.3rem; }
+.vr-dot { width: 14px; height: 14px; border-radius: 50%; background: #c8382c; animation: vrp 1s infinite alternate; }
+@keyframes vrp { to { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .vr-dot { animation: none; } }
