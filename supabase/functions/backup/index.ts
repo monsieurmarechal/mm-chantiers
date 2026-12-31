@@ -20,7 +20,7 @@ const json = (b: unknown, s = 200) =>
 
 // Tables exportées (la position GPS n'est pas sauvegardée)
 const TABLES = [
-  "export_prestations", "profiles", "clients", "tools", "missions", "mission_members", "mission_tools", "mission_files",
+  "export_prestations", "profiles", "clients", "tools", "missions", "mission_members", "mission_tools", "mission_items", "mission_files",
   "time_entries", "day_reports", "mission_photos", "leave_types", "leave_requests", "leave_allocations",
   "overtime_adjustments", "settings",
 ];
