@@ -81,6 +81,7 @@ create table if not exists public.missions (
   duration_min int,
   scheduled_date date not null,
   end_date date,
+  skip_weekends boolean not null default true,
   start_time time,
   description text,
   materials text,
