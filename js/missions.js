@@ -1,6 +1,7 @@
 import {
   sb, state, q, esc, view, toast, modal, confirmBox, busy, formData, isStaff, isAdmin, callFn,
   STATUS, todayStr, fmtDate, fmtTime, fmtDateTime, fmtH, hoursBetween, toIso, toHHMM, nowHHMM, nameOf, loadProfiles, printDoc, makePdf, mailFileModal,
+  isWeekend, worksOn, workDays, weNote,
 } from "./core.js";
 import { loadItems, saveItems, splitMaterials, linesOf, renderChecklists, checklistPrintHtml, checklistText } from "./checklist.js";
 import { renderVoice } from "./voice.js";
@@ -47,7 +48,7 @@ export async function renderList() {
     if (!rows.length) { list.innerHTML = `<p class="muted">Aucun chantier sur la période.</p>`; return; }
     list.innerHTML = rows.map((m) => `
       <a class="card mission" href="#/mission/${m.id}">
-        <div class="card-top"><span class="date">${fmtDate(m.scheduled_date)}${m.end_date && m.end_date !== m.scheduled_date ? ` → ${fmtDate(m.end_date)}` : ""}
+        <div class="card-top"><span class="date">${fmtDate(m.scheduled_date)}${m.end_date && m.end_date !== m.scheduled_date ? ` → ${fmtDate(m.end_date)}${weNote(m)}` : ""}
           ${m.start_time ? ` · ${m.start_time.slice(0, 5)}` : ""}</span>${statusBadge(m.status)}</div>
         <h3>${esc(m.title)}</h3>
         <div class="muted">${esc(m.clients?.name || "")}</div>
@@ -80,6 +81,8 @@ export async function renderForm(id, params = {}) {
     mtools = await q(sb.from("mission_tools").select("*").eq("mission_id", id));
   }
   const chk = await loadItems(id);
+  // Option disponible une fois la migration 011 appliquée
+  const weOk = id ? "skip_weekends" in m : !(await sb.from("missions").select("skip_weekends").limit(1)).error;
   const listTxt = (kind) => esc(chk.items.filter((x) => x.kind === kind).map((x) => x.label).join("\n"));
   const workers = state.profiles.filter((p) => p.active);
   const toolQty = (tid) => mtools.find((t) => t.tool_id === tid)?.qty;
@@ -103,6 +106,7 @@ export async function renderForm(id, params = {}) {
       <fieldset><legend>Planning</legend>
         <label>Date de début *<input type="date" name="scheduled_date" required value="${m.scheduled_date}"></label>
         <label>Date de fin (si plusieurs jours)<input type="date" name="end_date" value="${m.end_date || ""}"></label>
+        ${weOk ? `<label class="check"><input type="checkbox" name="skip_weekends" ${m.skip_weekends ?? true ? "checked" : ""}> Sans week-end (samedis et dimanches non travaillés)</label>` : ""}
         <label>Heure de présence sur place<input type="time" name="start_time" value="${(m.start_time || "").slice(0, 5)}"></label>
         <label>Statut<select name="status">${Object.entries(STATUS).map(([k, l]) => `<option value="${k}" ${k === m.status ? "selected" : ""}>${l}</option>`).join("")}</select></label>
       </fieldset>
@@ -210,6 +214,7 @@ export async function renderForm(id, params = {}) {
         description: d.description, materials: d.materials, status: d.status,
         team_leader_id: memberIds.length ? (d.team_leader_id || memberIds[0]) : null,
       };
+      if (weOk) row.skip_weekends = f.skip_weekends.checked;
       let mid = id;
       if (id) await q(sb.from("missions").update(row).eq("id", id));
       else mid = (await q(sb.from("missions").insert({ ...row, created_by: state.session.user.id }).select("id").single())).id;
@@ -275,10 +280,10 @@ export async function renderDetail(id) {
   const isLeader = m.team_leader_id === uid;
   const staff = isStaff();
 
-  // Date de travail : aujourd'hui si dans la période, sinon date de début
+  // Date de travail : aujourd'hui si travaillé, sinon le dernier jour travaillé (week-end exclu), sinon date de début
   const t = todayStr();
   const last = m.end_date || m.scheduled_date;
-  let workDate = sessionStorage.getItem(`mm_wd_${id}`) || (t >= m.scheduled_date && t <= last ? t : m.scheduled_date);
+  let workDate = sessionStorage.getItem(`mm_wd_${id}`) || (t >= m.scheduled_date && t <= last ? workDays(m, m.scheduled_date, t).pop() : m.scheduled_date);
 
   v.innerHTML = `
     <div class="page-h"><div><a href="#/missions" class="back">← Chantiers</a>
@@ -290,7 +295,7 @@ export async function renderDetail(id) {
           <dt>Client</dt><dd>${esc(m.clients?.name || "-")}${m.clients?.phone ? ` · <a href="tel:${esc(m.clients.phone)}">${esc(m.clients.phone)}</a>` : ""}</dd>
           <dt>Adresse</dt><dd>${esc(m.address)}<br><a href="${mapsLink(m)}" target="_blank" rel="noopener">Itinéraire Google Maps</a> · <a href="${wazeLink(m)}" target="_blank" rel="noopener">Waze</a></dd>
           <dt>Distance atelier</dt><dd>${m.distance_km != null ? `${m.distance_km} km · ~${m.duration_min} min` : "-"}</dd>
-          <dt>Date</dt><dd>${fmtDate(m.scheduled_date)}${m.end_date && m.end_date !== m.scheduled_date ? ` → ${fmtDate(m.end_date)}` : ""}</dd>
+          <dt>Date</dt><dd>${fmtDate(m.scheduled_date)}${m.end_date && m.end_date !== m.scheduled_date ? ` → ${fmtDate(m.end_date)}${weNote(m)}` : ""}</dd>
           <dt>Présence sur place</dt><dd><b>${m.start_time ? m.start_time.slice(0, 5) : "-"}</b></dd>
           <dt>Équipe</dt><dd>${memberIds.map((u) => esc(nameOf(u)) + (u === m.team_leader_id ? ` <span class="badge leader">Chef d'équipe</span>` : "")).join("<br>") || "-"}</dd>
         </dl>
@@ -392,6 +397,9 @@ export async function renderDetail(id) {
       });
       if (!locked) pf.onsubmit = (e) => { e.preventDefault(); save(pf.querySelector("#psave")); };
     } else pz.innerHTML = "";
+
+    if (!worksOn(m, workDate) && isWeekend(workDate)) pz.insertAdjacentHTML("afterbegin",
+      `<div class="info warn">${fmtDate(workDate)} est un jour de week-end, non prévu pour ce chantier.</div>`);
 
     // Admin / RH : les trois cadres de remarques de toute l'équipe pour la journée
     if (staff) {
@@ -582,7 +590,7 @@ function orderPrintHtml(m, memberIds, mtools, files, chk) {
       ${row("Client", `${esc(m.clients?.name || "-")}${m.clients?.phone ? ` · ${esc(m.clients.phone)}` : ""}${m.clients?.contact ? ` · ${esc(m.clients.contact)}` : ""}`)}
       ${row("Adresse du chantier", esc(m.address))}
       ${row("Distance depuis l'atelier", m.distance_km != null ? `${m.distance_km} km · ~${m.duration_min} min` : "-")}
-      ${row("Date", `${fmtDate(m.scheduled_date)}${m.end_date && m.end_date !== m.scheduled_date ? ` au ${fmtDate(m.end_date)}` : ""}`)}
+      ${row("Date", `${fmtDate(m.scheduled_date)}${m.end_date && m.end_date !== m.scheduled_date ? ` au ${fmtDate(m.end_date)}${weNote(m)}` : ""}`)}
       ${row("Présence sur place", `<b>${m.start_time ? m.start_time.slice(0, 5) : "-"}</b>`)}
       ${row("Équipe", memberIds.map((u) => esc(nameOf(u)) + (u === m.team_leader_id ? " <b>(chef d'équipe)</b>" : "")).join(", ") || "-")}
       ${row("Statut", STATUS[m.status] || m.status)}
@@ -609,7 +617,7 @@ function orderText(m, memberIds, mtools, chk) {
     `Adresse : ${m.address}`,
     `Itinéraire : ${mapsLink(m)}`,
     m.distance_km != null ? `Distance atelier : ${m.distance_km} km (~${m.duration_min} min)` : "",
-    `Date : ${fmtDate(m.scheduled_date)}${m.end_date ? " au " + fmtDate(m.end_date) : ""}`,
+    `Date : ${fmtDate(m.scheduled_date)}${m.end_date ? " au " + fmtDate(m.end_date) + weNote(m) : ""}`,
     `Présence sur place : ${m.start_time ? m.start_time.slice(0, 5) : "-"}`,
     `Équipe : ${memberIds.map((u) => nameOf(u) + (u === m.team_leader_id ? " (chef d'équipe)" : "")).join(", ")}`,
     "", `Travail : ${m.description || "-"}`,
@@ -789,7 +797,7 @@ async function siteReportHtml(m, memberIds, day, withPhotos) {
   let html = `<table class="pr-kv">
     ${row("Client", `${esc(m.clients?.name || "-")}${m.clients?.phone ? ` · ${esc(m.clients.phone)}` : ""}`)}
     ${row("Adresse du chantier", esc(m.address))}
-    ${row("Période prévue", `${fmtDate(m.scheduled_date)}${m.end_date && m.end_date !== m.scheduled_date ? ` au ${fmtDate(m.end_date)}` : ""}`)}
+    ${row("Période prévue", `${fmtDate(m.scheduled_date)}${m.end_date && m.end_date !== m.scheduled_date ? ` au ${fmtDate(m.end_date)}${weNote(m)}` : ""}`)}
     ${row("Équipe", memberIds.map((u) => esc(nameOf(u)) + (u === m.team_leader_id ? " <b>(chef d'équipe)</b>" : "")).join(", ") || "-")}
     ${row("Statut", STATUS[m.status] || m.status)}
     ${row("Heures sur chantier", `<b>${fmtH(hS(entries))}</b> · journées complètes (atelier → fin) : ${fmtH(hT(entries))}`)}

@@ -139,6 +139,29 @@ export function businessDays(d1, d2) {
   return n;
 }
 
+// ---------- Jours travaillés d'un chantier ----------
+// « Sans week-end » : les samedis et dimanches situés entre le début et la fin ne sont pas travaillés.
+// Les dates de début et de fin, choisies explicitement, le sont toujours.
+// Tant que la migration 011 n'est pas appliquée, skip_weekends est absent : rien ne change.
+export const isWeekend = (ds) => [0, 6].includes(new Date(ds + "T12:00:00").getDay());
+export const worksOn = (m, ds) => {
+  const last = m.end_date || m.scheduled_date;
+  return ds >= m.scheduled_date && ds <= last
+    && !(m.skip_weekends && isWeekend(ds) && ds !== m.scheduled_date && ds !== last);
+};
+// Jours travaillés du chantier, limités à la période [from, to] si elle est donnée
+export function workDays(m, from = m.scheduled_date, to = m.end_date || m.scheduled_date) {
+  const last = m.end_date || m.scheduled_date, out = [];
+  const a = from > m.scheduled_date ? from : m.scheduled_date, b = to < last ? to : last;
+  for (let d = new Date(a + "T12:00:00"); todayStr(d) <= b; d.setDate(d.getDate() + 1)) if (worksOn(m, todayStr(d))) out.push(todayStr(d));
+  return out;
+}
+// Mention affichée après les dates, seulement si un week-end est réellement exclu
+export const weNote = (m) => {
+  if (!m.skip_weekends || !m.end_date) return "";
+  return workDays(m).length < workDays({ ...m, skip_weekends: false }).length ? " (sans week-end)" : "";
+};
+
 // ---------- Impression ----------
 // Affiche un document mis en page (en-tête Monsieur Maréchal) et lance l'impression / PDF.
 // ---------------------------------------------------------------------

@@ -1,6 +1,6 @@
 import {
   sb, state, q, esc, view, toast, modal, confirmBox, busy, formData, isStaff, isAdmin, callFn, ROLES,
-  LEAVE_STATUS, todayStr, fmtDate, fmtTime, fmtDateTime, fmtH, hoursBetween, nameOf, loadProfiles, downloadCsv,
+  LEAVE_STATUS, todayStr, fmtDate, fmtTime, fmtDateTime, fmtH, hoursBetween, isWeekend, worksOn, workDays, weNote, nameOf, loadProfiles, downloadCsv,
   loadLeaveTypes, leaveType, fmtQty, businessDays, printDoc,
 } from "./core.js";
 import { editEntryModal } from "./missions.js";
@@ -658,7 +658,7 @@ export async function renderCalendar() {
   // Puce d'un chantier : compacte (mois) ou détaillée (semaine, jour)
   const mChip = (m, ds, detail) => `<a class="ev ev-m st-${m.status} ${detail ? "ev-big" : ""}" href="#/mission/${m.id}" title="${esc(m.title)} · ${esc(m.clients?.name || "")} · ${esc(team(m, true))}">
     ${m.start_time && ds === m.scheduled_date ? `<b>${m.start_time.slice(0, 5)}</b> ` : ""}${esc(m.title)}
-    ${detail ? `<small>${esc(m.clients?.name || "")}${m.address ? " · " + esc(m.address) : ""}</small><small>👷 ${esc(team(m, true)) || "-"}</small><small>${STATUS_LABEL[m.status] || m.status}${m.end_date && m.end_date !== m.scheduled_date ? " · " + dRange(m.scheduled_date, m.end_date) : ""}</small>`
+    ${detail ? `<small>${esc(m.clients?.name || "")}${m.address ? " · " + esc(m.address) : ""}</small><small>👷 ${esc(team(m, true)) || "-"}</small><small>${STATUS_LABEL[m.status] || m.status}${m.end_date && m.end_date !== m.scheduled_date ? " · " + dRange(m.scheduled_date, m.end_date) + weNote(m) : ""}</small>`
       : `<small>${esc(team(m, false))}</small>`}</a>`;
   const lChip = (l, detail) => { const t = leaveType(l.type); return `<span class="ev ev-l ${l.status === "en_attente" ? "pending" : ""} ${detail ? "ev-big" : ""}" style="--c:${esc(t.color)}">
     ${esc(nameOf(l.user_id))}<small>${esc(t.label)}${l.status === "en_attente" ? " · en attente" : ""}</small>${detail ? `<small>${dRange(l.start_date, l.end_date)}${l.amount ? " · " + fmtQty(l.amount, t.unit) : ""}</small>` : ""}</span>`; };
@@ -679,7 +679,7 @@ export async function renderCalendar() {
     v.querySelector("#ctitle").textContent = r.label.charAt(0).toUpperCase() + r.label.slice(1);
 
     const [missions, leaves] = await Promise.all([
-      show === "conges" ? [] : q(sb.from("missions").select("id, title, address, scheduled_date, end_date, start_time, status, team_leader_id, clients(name), mission_members(user_id)")
+      show === "conges" ? [] : q(sb.from("missions").select("*, clients(name), mission_members(user_id)")
         .lte("scheduled_date", gTo).or(`end_date.gte.${gFrom},and(end_date.is.null,scheduled_date.gte.${gFrom})`).neq("status", "annulee").order("start_time")),
       show === "chantiers" ? [] : q(sb.from("leave_requests").select("*").lte("start_date", gTo).gte("end_date", gFrom).neq("status", "refusee")),
     ]);
@@ -687,24 +687,23 @@ export async function renderCalendar() {
     const ls = leaves.filter((l) => !who || l.user_id === who);
     const days = [];
     for (let d = new Date(gFrom + "T12:00:00"); todayStr(d) <= gTo; d.setDate(d.getDate() + 1)) days.push(todayStr(d));
-    const isWe = (ds) => [0, 6].includes(new Date(ds + "T12:00:00").getDay());
-    const dayM = (ds) => ms.filter((m) => m.scheduled_date <= ds && ds <= (m.end_date || m.scheduled_date))
+    const dayM = (ds) => ms.filter((m) => worksOn(m, ds))
       .sort((a, b) => (a.start_time || "99").localeCompare(b.start_time || "99"));
-    const dayL = (ds) => (isWe(ds) ? [] : ls.filter((l) => l.start_date <= ds && ds <= l.end_date));
+    const dayL = (ds) => (isWeekend(ds) ? [] : ls.filter((l) => l.start_date <= ds && ds <= l.end_date));
     const today = todayStr();
     const out = v.querySelector("#cal");
 
     // ---------- Vue liste ----------
     if (layout === "liste") {
       const rows = [
-        ...ms.map((m) => ({ d: m.scheduled_date < r.from ? r.from : m.scheduled_date, kind: "m", m })),
+        ...ms.map((m) => ({ d: workDays(m, r.from, r.to)[0], kind: "m", m })).filter((x) => x.d),
         ...ls.map((l) => ({ d: l.start_date < r.from ? r.from : l.start_date, kind: "l", l })),
       ].filter((x) => x.d <= r.to).sort((a, b) => a.d.localeCompare(b.d) || (a.kind === "m" ? (a.m.start_time || "99") : "zz").localeCompare(b.kind === "m" ? (b.m.start_time || "99") : "zz"));
       out.innerHTML = rows.length ? `<div class="table-wrap"><table class="table"><thead><tr><th>Date</th><th>Heure</th><th>Type</th><th>Intitulé</th><th>Personnes</th><th>Statut</th></tr></thead><tbody>
         ${rows.map((x, i) => {
           const sep = i && rows[i - 1].d !== x.d ? "day-sep" : "";
           const dl = new Date(x.d + "T12:00:00").toLocaleDateString("fr-BE", { weekday: "short", day: "2-digit", month: "2-digit" });
-          if (x.kind === "m") { const m = x.m; return `<tr class="${sep}"><td>${dl}${m.end_date && m.end_date !== m.scheduled_date ? `<br><small class="muted">${dRange(m.scheduled_date, m.end_date)}</small>` : ""}</td>
+          if (x.kind === "m") { const m = x.m; return `<tr class="${sep}"><td>${dl}${m.end_date && m.end_date !== m.scheduled_date ? `<br><small class="muted">${dRange(m.scheduled_date, m.end_date)}${weNote(m)}</small>` : ""}</td>
             <td>${m.start_time ? m.start_time.slice(0, 5) : "-"}</td><td><span class="dot" style="background:var(--green)"></span>Chantier</td>
             <td><a href="#/mission/${m.id}"><b>${esc(m.title)}</b></a><br><small class="muted">${esc(m.clients?.name || "")}${m.address ? " · " + esc(m.address) : ""}</small></td>
             <td>${esc(team(m, true)) || "-"}</td><td><span class="badge st-${m.status}">${STATUS_LABEL[m.status] || m.status}</span></td></tr>`; }
@@ -721,7 +720,7 @@ export async function renderCalendar() {
       const dm = dayM(ref), dl = dayL(ref);
       out.innerHTML = `<div class="cal-dayview">
         <section class="panel"><h4>Chantiers (${dm.length})</h4>${dm.length ? dm.map((m) => mChip(m, ref, true)).join("") : `<p class="muted">Aucun chantier.</p>`}</section>
-        <section class="panel"><h4>Absences (${dl.length})</h4>${dl.length ? dl.map((l) => lChip(l, true)).join("") : `<p class="muted">${isWe(ref) ? "Week-end." : "Aucune absence."}</p>`}</section></div>`;
+        <section class="panel"><h4>Absences (${dl.length})</h4>${dl.length ? dl.map((l) => lChip(l, true)).join("") : `<p class="muted">${isWeekend(ref) ? "Week-end." : "Aucune absence."}</p>`}</section></div>`;
       return;
     }
 
@@ -730,7 +729,7 @@ export async function renderCalendar() {
     const d0 = new Date(r.from + "T12:00:00");
     const cell = (ds) => {
       const dt = new Date(ds + "T12:00:00");
-      const inMonth = detail || dt.getMonth() === d0.getMonth(), we = isWe(ds);
+      const inMonth = detail || dt.getMonth() === d0.getMonth(), we = isWeekend(ds);
       const dm = dayM(ds), dl = dayL(ds);
       return `<div class="cal-day ${inMonth ? "" : "out"} ${we ? "we" : ""} ${ds === today ? "today" : ""} ${dm.length || dl.length ? "has" : ""}">
         <div class="cal-num"><span class="cal-wd">${dt.toLocaleDateString("fr-BE", { weekday: "short" })}</span> ${dt.getDate()}${detail ? ` <span class="muted">${dt.toLocaleDateString("fr-BE", { month: "short" })}</span>` : ""}</div>
