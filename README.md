@@ -118,6 +118,7 @@ Ouvrir l'adresse dans **Chrome** > menu ⋮ > **Ajouter à l'écran d'accueil** 
 - **Distances** : itinéraire routier via le serveur public OSRM ; en cas d'indisponibilité, estimation à vol d'oiseau × 1,3 (signalée « estimation »).
 - **Pièces jointes** : 50 Mo maximum par fichier (limite Supabase gratuite).
 - **Photos** : compressées dans le téléphone (1600 px, ~300 Ko). 1 Go de stockage gratuit = environ 3 000 photos. Rapport e-mail : 20 photos / 8 Mo maximum en pièces jointes, les suivantes restent consultables dans l'application.
+- **Migration 011** (option « sans week-end » des ordres de mission) : `supabase/migration-011-sans-week-end.sql`, à exécuter dans SQL Editor. Sans elle, l'application fonctionne comme avant et l'option n'apparaît pas.
 - **Migration 004** (création des types de congés par les RH) : `supabase/migration_004_types_rh.sql`, appliquée.
 - **Migration 003** (types de congés, compteurs) : `supabase/migration_003_conges.sql`, déjà appliquée et intégrée à `schema.sql`.
 - **Impression** : bouton 🖨 sur chaque écran concerné ; choisir « Enregistrer au format PDF » comme imprimante pour obtenir un PDF.
